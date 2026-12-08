@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1 - 2026-12-08
+
+- VLESS: режим подписки по URL (base64 `vless://` или JSON Xray-конфигов по узлам).
+- Автообновление подписки каждый час; при недоступности URL сохраняется последний рабочий набор.
+- Несколько узлов → sing-box `urltest` (leastPing); конфиг валидируется (`sing-box check`) перед применением.
+
 ## 1.1.0 - 2026-11-08
 
 - New protocol: Telegram WEB proxy (`tg://webproxy`) via telemt `transport = "web"` behind Caddy on `:443`.

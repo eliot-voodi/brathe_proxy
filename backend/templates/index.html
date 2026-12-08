@@ -248,7 +248,12 @@
             <p>
               Если узел VLESS отвечает, трафик 3proxy (HTTP) и MTProto (mtg) идёт через sing-box, затем в VLESS; если нет — цепочка не включается и клиенты выходят в интернет напрямую.
             </p>
-            <p>После сохранения ссылки панель автоматически перезапускает нужные сервисы цепочки.</p>
+            <p>После сохранения панель валидирует конфиг sing-box и автоматически перезапускает нужные сервисы цепочки.</p>
+            <p>
+              Режим <strong>подписки</strong>: URL с base64-списком <code>vless://</code> или JSON Xray-конфигов по узлам.
+              Обновление каждый час; при недоступности URL сохраняется последний рабочий набор.
+              Несколько узлов — балансировка sing-box <code>urltest</code> (leastPing).
+            </p>
             <p>
               Без <code>flow</code> — обычный VLESS (как в большинстве REALITY-ссылок). Если не коннектится — попробуйте
               <code>flow=xtls-rprx-vision</code> или в ссылке указать <code>alpn=http/1.1</code> (или <code>h2</code>), как в вашей панели Xray.
@@ -264,7 +269,18 @@
             <input type="checkbox" name="vless_enabled" id="vlessEnabled" />
             <span>Включить цепочку через VLESS</span>
           </label>
-          <label class="field">
+          <fieldset class="field">
+            <legend class="field-label">Источник</legend>
+            <label class="check-row">
+              <input type="radio" name="vless_source" id="vlessSourceLink" value="link" checked />
+              <span>Одна ссылка <code>vless://</code></span>
+            </label>
+            <label class="check-row">
+              <input type="radio" name="vless_source" id="vlessSourceSub" value="subscription" />
+              <span>Подписка по URL (автообновление каждый час, leastPing)</span>
+            </label>
+          </fieldset>
+          <label class="field" id="vlessLinkField">
             <span class="field-label">Ссылка <code>vless://</code></span>
             <input
               name="vless_link"
@@ -275,8 +291,20 @@
               placeholder="vless://uuid@host:443?..."
             />
           </label>
+          <label class="field hidden" id="vlessSubField">
+            <span class="field-label">URL подписки</span>
+            <input
+              name="vless_subscription_url"
+              id="vlessSubUrlInput"
+              type="url"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="https://example.com/sub/…"
+            />
+          </label>
           <div class="form-actions">
             <button type="submit" class="btn btn-primary">Сохранить</button>
+            <button type="button" class="btn hidden" id="vlessSubRefreshBtn">Обновить подписку сейчас</button>
           </div>
         </form>
         <p id="vlessFormHint" class="hint callout callout-neutral is-empty" role="status"></p>

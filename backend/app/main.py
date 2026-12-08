@@ -28,11 +28,20 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi import Request
 from pydantic import BaseModel, Field, ValidationError, field_validator
-from sqlalchemy import Boolean, DateTime, Integer, String, and_, case, create_engine, delete, event, func, or_, select, text
+from sqlalchemy import Boolean, DateTime, Integer, String, Text, and_, case, create_engine, delete, event, func, or_, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
-from app.vless_singbox import build_singbox_config, parse_vless_url, singbox_config_direct_only
+from app.vless_singbox import (
+    build_singbox_config,
+    build_singbox_config_nodes,
+    load_nodes_cache,
+    nodes_fingerprint,
+    parse_subscription_body,
+    parse_vless_url,
+    serialize_nodes_cache,
+    singbox_config_direct_only,
+)
 
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:////data/panel.db")
@@ -97,6 +106,9 @@ ACCESS_RESYNC_INTERVAL_SECONDS = float(os.environ.get("ACCESS_RESYNC_INTERVAL_SE
 VLESS_CHAIN_PROBE_TIMEOUT = float(os.environ.get("VLESS_CHAIN_PROBE_TIMEOUT", "4"))
 VLESS_CHAIN_PROBE_HOST = os.environ.get("VLESS_CHAIN_PROBE_HOST", "1.1.1.1").strip()
 VLESS_CHAIN_PROBE_PORT = int(os.environ.get("VLESS_CHAIN_PROBE_PORT", "443"))
+VLESS_SUBSCRIPTION_INTERVAL_SECONDS = int(
+    os.environ.get("VLESS_SUBSCRIPTION_INTERVAL_SECONDS", "3600")
+)
 DOCKER_SOCKET_PATH = os.environ.get("DOCKER_SOCKET_PATH", "/var/run/docker.sock")
 AUTO_RESTART_VLESS_SERVICES = (
     os.environ.get("AUTO_RESTART_VLESS_SERVICES", "true").strip().lower() in ("1", "true", "yes", "on")
@@ -193,6 +205,14 @@ class PanelSettings(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     vless_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     vless_link: Mapped[str | None] = mapped_column(String(4096), nullable=True)
+    # link | subscription
+    vless_source: Mapped[str] = mapped_column(String(32), default="link")
+    vless_subscription_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # JSON-кэш последних рабочих узлов (parsed), если URL подписки недоступен.
+    vless_subscription_cache: Mapped[str | None] = mapped_column(Text, nullable=True)
+    vless_subscription_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    vless_subscription_last_status: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    vless_subscription_node_count: Mapped[int] = mapped_column(Integer, default=0)
     # После смены ссылки sing-box нужно перезапустить — иначе процесс держит старый JSON (часто direct), а прога SOCKS всё равно ОК.
     vless_singbox_restart_pending: Mapped[bool] = mapped_column(Boolean, default=False)
     # Telegram-бэкапы через VLESS/SOCKS (расписание — локальное время Europe/Moscow, HH:MM через запятую).
@@ -369,6 +389,11 @@ class UserUpdate(BaseModel):
 class VlessSettingsOut(BaseModel):
     vless_enabled: bool
     vless_link: str | None = None
+    vless_source: str = "link"
+    vless_subscription_url: str | None = None
+    vless_subscription_updated_at: datetime | None = None
+    vless_subscription_last_status: str | None = None
+    vless_subscription_node_count: int = 0
     vless_active: bool = False
     # Цепочка к клиентам: конфиг на диске = VLESS, прога OK, нет ожидания рестарта sing-box.
     vless_clients_chained: bool = False
@@ -378,6 +403,8 @@ class VlessSettingsOut(BaseModel):
 class VlessSettingsUpdate(BaseModel):
     vless_enabled: bool
     vless_link: str | None = None
+    vless_source: str = "link"
+    vless_subscription_url: str | None = None
 
 
 class TelegramBackupSettingsOut(BaseModel):
@@ -875,6 +902,26 @@ def init_db() -> None:
             )
         if panel_columns and "telegram_backup_last_slot" not in panel_columns:
             conn.execute(text("ALTER TABLE panel_settings ADD COLUMN telegram_backup_last_slot VARCHAR(32)"))
+        if panel_columns and "vless_source" not in panel_columns:
+            conn.execute(
+                text("ALTER TABLE panel_settings ADD COLUMN vless_source VARCHAR(32) DEFAULT 'link'")
+            )
+        if panel_columns and "vless_subscription_url" not in panel_columns:
+            conn.execute(text("ALTER TABLE panel_settings ADD COLUMN vless_subscription_url TEXT"))
+        if panel_columns and "vless_subscription_cache" not in panel_columns:
+            conn.execute(text("ALTER TABLE panel_settings ADD COLUMN vless_subscription_cache TEXT"))
+        if panel_columns and "vless_subscription_updated_at" not in panel_columns:
+            conn.execute(
+                text("ALTER TABLE panel_settings ADD COLUMN vless_subscription_updated_at TIMESTAMP")
+            )
+        if panel_columns and "vless_subscription_last_status" not in panel_columns:
+            conn.execute(
+                text("ALTER TABLE panel_settings ADD COLUMN vless_subscription_last_status VARCHAR(512)")
+            )
+        if panel_columns and "vless_subscription_node_count" not in panel_columns:
+            conn.execute(
+                text("ALTER TABLE panel_settings ADD COLUMN vless_subscription_node_count INTEGER DEFAULT 0")
+            )
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     TELEGRAM_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     with SessionLocal() as session:
@@ -889,6 +936,12 @@ def init_db() -> None:
                     id=1,
                     vless_enabled=False,
                     vless_link=None,
+                    vless_source="link",
+                    vless_subscription_url=None,
+                    vless_subscription_cache=None,
+                    vless_subscription_updated_at=None,
+                    vless_subscription_last_status=None,
+                    vless_subscription_node_count=0,
                     vless_singbox_restart_pending=False,
                 )
             )
@@ -1020,6 +1073,12 @@ def get_panel_settings(session: Session) -> PanelSettings:
             id=1,
             vless_enabled=False,
             vless_link=None,
+            vless_source="link",
+            vless_subscription_url=None,
+            vless_subscription_cache=None,
+            vless_subscription_updated_at=None,
+            vless_subscription_last_status=None,
+            vless_subscription_node_count=0,
             vless_singbox_restart_pending=False,
             telegram_backup_enabled=False,
             telegram_backup_schedule="09:00,20:00",
@@ -1032,15 +1091,61 @@ def get_panel_settings(session: Session) -> PanelSettings:
     return s
 
 
+
+def _normalize_vless_source(raw: str | None) -> str:
+    s = (raw or "link").strip().lower()
+    return "subscription" if s in ("subscription", "sub", "url") else "link"
+
+
+def redact_subscription_url(url: str | None) -> str:
+    """Для логов/статуса: host + укороченный path без токена."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    try:
+        u = urlparse(raw)
+        host = u.hostname or ""
+        path = u.path or ""
+        if len(path) > 24:
+            path = path[:12] + "…" + path[-6:]
+        return f"{u.scheme}://{host}{path}"
+    except Exception:
+        return "(subscription-url)"
+
+
+def vless_nodes_from_settings(settings: PanelSettings) -> list[dict]:
+    source = _normalize_vless_source(getattr(settings, "vless_source", None))
+    if source == "subscription":
+        return load_nodes_cache(getattr(settings, "vless_subscription_cache", None))
+    link = (settings.vless_link or "").strip()
+    if not link:
+        return []
+    return [parse_vless_url(link)]
+
+
+def _vless_settings_out(s: PanelSettings) -> VlessSettingsOut:
+    return VlessSettingsOut(
+        vless_enabled=s.vless_enabled,
+        vless_link=s.vless_link,
+        vless_source=_normalize_vless_source(getattr(s, "vless_source", None)),
+        vless_subscription_url=getattr(s, "vless_subscription_url", None),
+        vless_subscription_updated_at=getattr(s, "vless_subscription_updated_at", None),
+        vless_subscription_last_status=getattr(s, "vless_subscription_last_status", None),
+        vless_subscription_node_count=int(getattr(s, "vless_subscription_node_count", 0) or 0),
+        vless_active=vless_upstream_active(s),
+        vless_clients_chained=vless_clients_chained(s),
+        vless_singbox_restart_pending=bool(s.vless_singbox_restart_pending),
+    )
+
+
 def vless_upstream_active(settings: PanelSettings) -> bool:
     if not settings.vless_enabled:
         return False
-    link = (settings.vless_link or "").strip()
-    if not link:
-        return False
     try:
-        parsed = parse_vless_url(link)
-        build_singbox_config(parsed, enabled=True)
+        nodes = vless_nodes_from_settings(settings)
+        if not nodes:
+            return False
+        build_singbox_config_nodes(nodes, enabled=True)
         return True
     except ValueError:
         return False
@@ -1126,7 +1231,11 @@ def singbox_disk_has_vless_outbound() -> bool:
     except (OSError, json.JSONDecodeError):
         return False
     for ob in data.get("outbounds") or []:
-        if isinstance(ob, dict) and ob.get("tag") == "vless-out" and ob.get("type") == "vless":
+        if not isinstance(ob, dict):
+            continue
+        if ob.get("tag") != "vless-out":
+            continue
+        if ob.get("type") in ("vless", "urltest"):
             return True
     return False
 
@@ -1161,9 +1270,10 @@ def _docker_http_request(method: str, path: str, body: bytes = b"", timeout: flo
             "Host: docker",
             "Connection: close",
             f"Content-Length: {len(body)}",
-            "",
-            "",
         ]
+        if body:
+            headers.append("Content-Type: application/json")
+        headers.extend(["", ""])
         req = "\r\n".join(headers).encode("utf-8") + body
         sock.sendall(req)
         chunks: list[bytes] = []
@@ -1970,14 +2080,148 @@ def normalize_mtproto_secrets(session: Session) -> None:
         session.commit()
 
 
+def _docker_exec(service_name: str, cmd: list[str], timeout: float = 30.0) -> tuple[int, str]:
+    """Выполняет команду в контейнере compose-сервиса; возвращает (exit_code, combined_output)."""
+    ids = _docker_container_ids_by_service(service_name)
+    if not ids:
+        return 1, f"service {service_name} not found"
+    cid = ids[0]
+    create_body = json.dumps(
+        {"AttachStdout": True, "AttachStderr": True, "Cmd": cmd},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    status, payload = _docker_http_request(
+        "POST", f"/containers/{cid}/exec", create_body, timeout=timeout
+    )
+    if status not in (200, 201):
+        return 1, f"exec create failed status={status}"
+    try:
+        exec_id = json.loads(payload.decode("utf-8") or "{}").get("Id")
+    except json.JSONDecodeError:
+        exec_id = None
+    if not exec_id:
+        return 1, "exec create: no Id"
+    start_body = json.dumps({"Detach": False, "Tty": False}, separators=(",", ":")).encode("utf-8")
+    status, payload = _docker_http_request(
+        "POST", f"/exec/{exec_id}/start", start_body, timeout=timeout
+    )
+    if status not in (200, 201):
+        return 1, f"exec start failed status={status}"
+    # Docker multiplexed stream: strip stream headers roughly for logs.
+    out_raw = payload or b""
+    text_out = out_raw.decode("utf-8", errors="replace")
+    status, insp = _docker_http_request("GET", f"/exec/{exec_id}/json", timeout=timeout)
+    exit_code = 1
+    if status == 200:
+        try:
+            exit_code = int(json.loads(insp.decode("utf-8") or "{}").get("ExitCode", 1))
+        except (json.JSONDecodeError, TypeError, ValueError):
+            exit_code = 1
+    return exit_code, text_out.strip()
+
+
+def validate_singbox_config_content(content: str) -> None:
+    """Пишет временный JSON и гоняет `sing-box check` до применения основного конфига."""
+    SINGBOX_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    validate_path = SINGBOX_CONFIG_PATH.parent / "config.validate.json"
+    validate_path.write_text(content, encoding="utf-8")
+    code, out = _docker_exec(
+        "sing-box",
+        ["sing-box", "check", "-c", "/etc/sing-box/config.validate.json"],
+        timeout=40.0,
+    )
+    try:
+        validate_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    if code != 0:
+        detail = (out or "sing-box check failed")[:400]
+        raise ValueError(f"Конфиг sing-box невалиден: {detail}")
+
+
+def fetch_subscription_nodes(url: str) -> list[dict]:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "proxy-admin-panel/1.1",
+            "Accept": "*/*",
+        },
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        raw = resp.read()
+    return parse_subscription_body(raw)
+
+
+def refresh_vless_subscription(
+    session: Session,
+    settings: PanelSettings | None = None,
+    *,
+    force_restart: bool = False,
+) -> tuple[bool, str]:
+    """
+    Тянет подписку, валидирует конфиг, обновляет кэш.
+    При ошибке fetch оставляет последний рабочий набор.
+    Возвращает (changed_runtime, status_message).
+    """
+    settings = settings or get_panel_settings(session)
+    url = (getattr(settings, "vless_subscription_url", None) or "").strip()
+    if not url:
+        return False, "URL подписки не задан"
+    old_nodes = load_nodes_cache(getattr(settings, "vless_subscription_cache", None))
+    try:
+        nodes = fetch_subscription_nodes(url)
+    except Exception as exc:
+        msg = f"подписка недоступна, оставлен кэш ({len(old_nodes)} узл.): {type(exc).__name__}"
+        settings.vless_subscription_last_status = msg[:500]
+        session.commit()
+        return False, msg
+
+    try:
+        content = build_singbox_config_nodes(nodes, enabled=True)
+        validate_singbox_config_content(content)
+    except ValueError as exc:
+        msg = f"новый набор отклонён, кэш сохранён: {exc}"
+        settings.vless_subscription_last_status = msg[:500]
+        session.commit()
+        return False, msg
+
+    changed = nodes_fingerprint(nodes) != nodes_fingerprint(old_nodes)
+    settings.vless_subscription_cache = serialize_nodes_cache(nodes)
+    settings.vless_subscription_node_count = len(nodes)
+    settings.vless_subscription_updated_at = datetime.now(timezone.utc)
+    settings.vless_subscription_last_status = f"ok, узлов: {len(nodes)}"
+    session.commit()
+    session.refresh(settings)
+
+    if not settings.vless_enabled:
+        return False, settings.vless_subscription_last_status
+
+    if changed or force_restart:
+        settings.vless_singbox_restart_pending = True
+        session.commit()
+        sync_proxy_config(session)
+        ok, restart_msg = restart_vless_runtime_services()
+        settings.vless_singbox_restart_pending = not ok
+        session.commit()
+        sync_proxy_config(session)
+        if not ok:
+            return True, f"узлы обновлены, рестарт не удался: {restart_msg}"
+        return True, settings.vless_subscription_last_status
+
+    # Набор тот же — достаточно пересобрать JSON на диске без рестарта.
+    sync_singbox_config(session, settings)
+    return False, settings.vless_subscription_last_status
+
+
 def sync_singbox_config(session: Session, settings: PanelSettings | None = None) -> None:
     settings = settings or get_panel_settings(session)
     content = singbox_config_direct_only()
-    link = (settings.vless_link or "").strip()
-    if settings.vless_enabled and link:
+    if settings.vless_enabled:
         try:
-            parsed = parse_vless_url(link)
-            content = build_singbox_config(parsed, enabled=True)
+            nodes = vless_nodes_from_settings(settings)
+            if nodes:
+                content = build_singbox_config_nodes(nodes, enabled=True)
         except ValueError:
             content = singbox_config_direct_only()
     SINGBOX_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -3022,6 +3266,33 @@ def create_and_send_telegram_backup(*, retention_days: int = 7) -> Path:
 _backup_worker_lock = threading.Lock()
 
 
+
+def vless_subscription_worker(stop: threading.Event) -> None:
+    """Раз в час обновляет VLESS-подписку (если режим subscription включён)."""
+    interval = max(60, int(VLESS_SUBSCRIPTION_INTERVAL_SECONDS or 3600))
+    while not stop.wait(60):
+        try:
+            with SessionLocal() as session:
+                settings = get_panel_settings(session)
+                if not settings.vless_enabled:
+                    continue
+                if _normalize_vless_source(getattr(settings, "vless_source", None)) != "subscription":
+                    continue
+                if not (getattr(settings, "vless_subscription_url", None) or "").strip():
+                    continue
+                updated_at = getattr(settings, "vless_subscription_updated_at", None)
+                now = datetime.now(timezone.utc)
+                if updated_at is not None:
+                    ts = updated_at
+                    if ts.tzinfo is None:
+                        ts = ts.replace(tzinfo=timezone.utc)
+                    if (now - ts).total_seconds() < interval:
+                        continue
+                refresh_vless_subscription(session, settings, force_restart=False)
+        except Exception:
+            logging.exception("vless subscription worker error")
+
+
 def telegram_backup_worker(stop: threading.Event) -> None:
     """Every ~30s: if schedule slot matches Europe/Moscow time — send backup once."""
     log = logging.getLogger("proxy.panel.backup")
@@ -3218,6 +3489,7 @@ async def lifespan(_app: FastAPI):
     worker_thread.start()
     threading.Thread(target=proxy_chain_delayed_resync_worker, daemon=True).start()
     threading.Thread(target=telegram_backup_worker, args=(stop_event,), daemon=True).start()
+    threading.Thread(target=vless_subscription_worker, args=(stop_event,), daemon=True).start()
     yield
     stop_event.set()
     if worker_thread and worker_thread.is_alive():
@@ -3464,14 +3736,7 @@ def meta(request: Request, _auth: str = Depends(require_auth)):
 
 @app.get("/api/settings/vless", response_model=VlessSettingsOut)
 def get_vless_settings(_auth: str = Depends(require_auth), db: Session = Depends(get_db)):
-    s = get_panel_settings(db)
-    return VlessSettingsOut(
-        vless_enabled=s.vless_enabled,
-        vless_link=s.vless_link,
-        vless_active=vless_upstream_active(s),
-        vless_clients_chained=vless_clients_chained(s),
-        vless_singbox_restart_pending=bool(s.vless_singbox_restart_pending),
-    )
+    return _vless_settings_out(get_panel_settings(db))
 
 
 @app.put("/api/settings/vless", response_model=VlessSettingsOut)
@@ -3482,48 +3747,101 @@ def put_vless_settings(
 ):
     s = get_panel_settings(db)
     old_enabled = s.vless_enabled
+    old_source = _normalize_vless_source(getattr(s, "vless_source", None))
     old_link = (s.vless_link or "").strip()
+    old_sub = (getattr(s, "vless_subscription_url", None) or "").strip()
+    source = _normalize_vless_source(payload.vless_source)
     link = (payload.vless_link or "").strip() or None
+    sub_url = (payload.vless_subscription_url or "").strip() or None
+
     if payload.vless_enabled:
-        if not link:
-            raise HTTPException(status_code=400, detail="Укажите ссылку vless:// при включении цепочки")
-        try:
-            parsed = parse_vless_url(link)
-            build_singbox_config(parsed, enabled=True)
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from e
-    changed = old_enabled != payload.vless_enabled or old_link != (link or "")
+        if source == "subscription":
+            if not sub_url:
+                raise HTTPException(status_code=400, detail="Укажите URL подписки при включении цепочки")
+            try:
+                u = urlparse(sub_url)
+                if u.scheme not in ("http", "https") or not u.netloc:
+                    raise ValueError("URL подписки должен быть http(s)://...")
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e)) from e
+        else:
+            if not link:
+                raise HTTPException(status_code=400, detail="Укажите ссылку vless:// при включении цепочки")
+            try:
+                parsed = parse_vless_url(link)
+                content = build_singbox_config(parsed, enabled=True)
+                validate_singbox_config_content(content)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e)) from e
+
+    changed = (
+        old_enabled != payload.vless_enabled
+        or old_source != source
+        or old_link != (link or "")
+        or old_sub != (sub_url or "")
+    )
     s.vless_enabled = payload.vless_enabled
+    s.vless_source = source
     s.vless_link = link
+    s.vless_subscription_url = sub_url
     if not payload.vless_enabled:
         s.vless_singbox_restart_pending = False
-    elif changed and link:
-        s.vless_singbox_restart_pending = True
     db.commit()
     db.refresh(s)
-    sync_proxy_config(db)
-    if changed:
+
+    status_extra = ""
+    if payload.vless_enabled and source == "subscription":
+        try:
+            _changed_runtime, status_extra = refresh_vless_subscription(
+                db, s, force_restart=changed
+            )
+            db.refresh(s)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Не удалось применить подписку: {exc}") from exc
+        if not vless_upstream_active(s):
+            raise HTTPException(
+                status_code=400,
+                detail=status_extra or "Подписка не дала рабочих узлов и нет кэша",
+            )
+    elif changed:
+        if payload.vless_enabled and source == "link" and link:
+            s.vless_singbox_restart_pending = True
+            db.commit()
+        sync_proxy_config(db)
         restart_ok, _restart_msg = restart_vless_runtime_services()
         if payload.vless_enabled:
             s.vless_singbox_restart_pending = not restart_ok
             db.commit()
             db.refresh(s)
-        # После перезапуска обязательно пересобираем цепочки и gate-логику.
         sync_proxy_config(db)
+
     if changed:
         notify_panel_change(
             _auth,
             "изменены настройки VLESS",
             f"enabled: {_format_bool_ru(old_enabled)} → {_format_bool_ru(bool(s.vless_enabled))}\n"
-            f"link: {'задан' if s.vless_link else 'пустой'}",
+            f"source: {source}\n"
+            f"link: {'задан' if s.vless_link else 'пустой'}\n"
+            f"subscription: {redact_subscription_url(s.vless_subscription_url) or 'нет'}"
+            + (f"\n{status_extra}" if status_extra else ""),
         )
-    return VlessSettingsOut(
-        vless_enabled=s.vless_enabled,
-        vless_link=s.vless_link,
-        vless_active=vless_upstream_active(s),
-        vless_clients_chained=vless_clients_chained(s),
-        vless_singbox_restart_pending=bool(s.vless_singbox_restart_pending),
-    )
+    return _vless_settings_out(s)
+
+
+@app.post("/api/settings/vless/subscription/refresh", response_model=VlessSettingsOut)
+def refresh_vless_subscription_endpoint(
+    _auth: str = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    s = get_panel_settings(db)
+    if _normalize_vless_source(getattr(s, "vless_source", None)) != "subscription":
+        raise HTTPException(status_code=400, detail="Режим подписки не включён")
+    if not (getattr(s, "vless_subscription_url", None) or "").strip():
+        raise HTTPException(status_code=400, detail="URL подписки не задан")
+    _changed, msg = refresh_vless_subscription(db, s, force_restart=False)
+    db.refresh(s)
+    notify_panel_change(_auth, "обновление VLESS-подписки", msg)
+    return _vless_settings_out(s)
 
 
 def _telegram_backup_settings_out(s: PanelSettings) -> TelegramBackupSettingsOut:
@@ -3607,13 +3925,7 @@ def vless_singbox_restart_done(_auth: str = Depends(require_admin), db: Session 
     db.commit()
     db.refresh(s)
     sync_proxy_config(db)
-    return VlessSettingsOut(
-        vless_enabled=s.vless_enabled,
-        vless_link=s.vless_link,
-        vless_active=vless_upstream_active(s),
-        vless_clients_chained=vless_clients_chained(s),
-        vless_singbox_restart_pending=bool(s.vless_singbox_restart_pending),
-    )
+    return _vless_settings_out(s)
 
 
 @app.get("/api/users", response_model=UsersPageOut)

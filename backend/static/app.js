@@ -79,6 +79,12 @@ let authState = { username: "", is_admin: true, username_prefix: null };
 const vlessForm = document.getElementById("vlessForm");
 const vlessEnabled = document.getElementById("vlessEnabled");
 const vlessLinkInput = document.getElementById("vlessLinkInput");
+const vlessSourceLink = document.getElementById("vlessSourceLink");
+const vlessSourceSub = document.getElementById("vlessSourceSub");
+const vlessLinkField = document.getElementById("vlessLinkField");
+const vlessSubField = document.getElementById("vlessSubField");
+const vlessSubUrlInput = document.getElementById("vlessSubUrlInput");
+const vlessSubRefreshBtn = document.getElementById("vlessSubRefreshBtn");
 const vlessFormHint = document.getElementById("vlessFormHint");
 const telegramBackupForm = document.getElementById("telegramBackupForm");
 const tgBackupEnabled = document.getElementById("tgBackupEnabled");
@@ -1242,31 +1248,66 @@ async function loadMeta() {
   }
 }
 
+function syncVlessSourceUi(source) {
+  const isSub = source === "subscription";
+  if (vlessSourceLink) vlessSourceLink.checked = !isSub;
+  if (vlessSourceSub) vlessSourceSub.checked = isSub;
+  if (vlessLinkField) vlessLinkField.classList.toggle("hidden", isSub);
+  if (vlessSubField) vlessSubField.classList.toggle("hidden", !isSub);
+  if (vlessSubRefreshBtn) vlessSubRefreshBtn.classList.toggle("hidden", !isSub);
+}
+
+function currentVlessSource() {
+  if (vlessSourceSub && vlessSourceSub.checked) return "subscription";
+  return "link";
+}
+
 async function loadVlessSettings() {
   if (!vlessForm || !vlessEnabled || !vlessLinkInput) return;
   const s = await api("/api/settings/vless");
   vlessEnabled.checked = !!s.vless_enabled;
   vlessLinkInput.value = s.vless_link || "";
+  if (vlessSubUrlInput) vlessSubUrlInput.value = s.vless_subscription_url || "";
+  syncVlessSourceUi(s.vless_source === "subscription" ? "subscription" : "link");
   if (vlessFormHint) {
+    const subBits = [];
+    if (s.vless_source === "subscription") {
+      if (s.vless_subscription_node_count) {
+        subBits.push(`узлов в кэше: ${s.vless_subscription_node_count}`);
+      }
+      if (s.vless_subscription_updated_at) {
+        subBits.push(`обновлено: ${s.vless_subscription_updated_at}`);
+      }
+      if (s.vless_subscription_last_status) {
+        subBits.push(s.vless_subscription_last_status);
+      }
+    }
+    const subLine = subBits.length ? ` Подписка: ${subBits.join(" · ")}.` : "";
     if (s.vless_singbox_restart_pending) {
       vlessFormHint.textContent =
-        "Не удалось автоматически перезапустить сервисы VLESS. Проверьте доступ backend к docker.sock и сохраните ссылку ещё раз.";
+        "Не удалось автоматически перезапустить сервисы VLESS. Проверьте доступ backend к docker.sock и сохраните ещё раз." +
+        subLine;
       vlessFormHint.className = "hint callout callout-warn";
     } else if (s.vless_clients_chained) {
       vlessFormHint.textContent =
-        "Цепочка к клиентам включена: ссылка применена, сервисы автоматически перезапущены.";
+        "Цепочка к клиентам включена: источник применён, сервисы автоматически перезапущены." +
+        subLine;
       vlessFormHint.className = "hint callout callout-ok";
     } else if (s.vless_active) {
       vlessFormHint.textContent =
-        "Ссылка корректна, но цепочка не включена: нет vless-out в /opt/sing-box/config.json на томе, прога SOCKS не прошла или узел VLESS недоступен. Смотрите docker compose logs sing-box.";
+        "Источник корректнен, но цепочка не включена: нет vless-out/urltest на томе, прога SOCKS не прошла или узел недоступен. Смотрите docker compose logs sing-box." +
+        subLine;
       vlessFormHint.className = "hint callout callout-info";
     } else if (s.vless_enabled) {
       vlessFormHint.textContent =
-        "Цепочка включена в БД, но ссылка невалидна или конфиг sing-box не VLESS; исправьте vless://.";
+        "Цепочка включена в БД, но источник невалиден или нет кэша узлов; проверьте ссылку/подписку." +
+        subLine;
       vlessFormHint.className = "hint callout callout-warn";
     } else {
-      vlessFormHint.textContent = "";
-      vlessFormHint.className = "hint callout callout-neutral is-empty";
+      vlessFormHint.textContent = subLine.trim();
+      vlessFormHint.className = subLine
+        ? "hint callout callout-neutral"
+        : "hint callout callout-neutral is-empty";
     }
   }
   await loadTelegramBackupSettings();
@@ -2105,12 +2146,26 @@ if (connectionsPageNext) {
 initUsersTableSort();
 initConnectionsTableSort();
 
+if (vlessSourceLink) {
+  vlessSourceLink.addEventListener("change", () => {
+    if (vlessSourceLink.checked) syncVlessSourceUi("link");
+  });
+}
+if (vlessSourceSub) {
+  vlessSourceSub.addEventListener("change", () => {
+    if (vlessSourceSub.checked) syncVlessSourceUi("subscription");
+  });
+}
+
 if (vlessForm) {
   vlessForm.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const source = currentVlessSource();
     const body = {
       vless_enabled: vlessEnabled.checked,
+      vless_source: source,
       vless_link: (vlessLinkInput.value || "").trim() || null,
+      vless_subscription_url: (vlessSubUrlInput?.value || "").trim() || null,
     };
     try {
       await api("/api/settings/vless", {
@@ -2118,7 +2173,20 @@ if (vlessForm) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      setStatus("Настройки VLESS сохранены. Сервисы цепочки автоматически перезапускаются.");
+      setStatus("Настройки VLESS сохранены. Конфиг проверен, сервисы цепочки перезапускаются.");
+      await loadMeta();
+      await loadVlessSettings();
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  });
+}
+
+if (vlessSubRefreshBtn) {
+  vlessSubRefreshBtn.addEventListener("click", async () => {
+    try {
+      await api("/api/settings/vless/subscription/refresh", { method: "POST" });
+      setStatus("Подписка VLESS обновлена.");
       await loadMeta();
       await loadVlessSettings();
     } catch (err) {
