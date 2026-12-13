@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.0_ws - 2026-12-13
+
+Релиз/ветка `v2.0_ws` (не `main`). Развёртывание: `BRANCH=v2.0_ws` в README.
+
+- Встроенный `tgws`: SOCKS5 → WebSocket Telegram (`/apiws`), MTProto без внешнего VLESS.
+- Клиентский MTProto по-прежнему на порту **2053**.
+- Панель HTTPS на домене, WEB-прокси на `/telegram/web`.
+
 ## 1.1.3 - 2026-12-13
 
 - Built-in `tgws` SOCKS5→WebSocket egress for MTProto (Telegram Web `/apiws`), so DC `:443` blocks do not require an external VLESS.

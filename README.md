@@ -2,7 +2,7 @@
 
 Админ-панель для управления прокси-пользователями с протоколами `HTTP` и `MTProto` в контейнерах Docker.
 
-Текущий релиз: `1.1.3` (см. `CHANGELOG.md`).
+Текущий релиз: **`v2.0_ws`** (ветка и GitHub Release с тем же именем, см. `CHANGELOG.md`).
 
 ## Что умеет
 
@@ -48,9 +48,61 @@ docker compose up -d
 - логин: `admin`
 - пароль: `admin123`
 
-## Установка на пустую машину (через GitHub)
+## Развёртывание релиза `v2.0_ws`
 
-Репозиторий: `https://github.com/eliot-voodi/brathe_proxy` (ветка `main`).
+Нужная сборка с `tgws` (MTProto без внешнего VLESS, клиенты на порту **2053**) — это **не** `main`, а релиз/ветка `v2.0_ws`.
+
+Установщик клонирует указанный ref через переменную `BRANCH`. Скрипт `install.sh` берите с того же тега, иначе можно поставить старую версию с `main`.
+
+Публичный репозиторий:
+
+```bash
+apt-get update -y
+apt-get install -y curl sudo
+curl -fsSL https://raw.githubusercontent.com/eliot-voodi/brathe_proxy/v2.0_ws/deploy/install.sh -o /tmp/install.sh
+chmod +x /tmp/install.sh
+sudo BRANCH=v2.0_ws NONINTERACTIVE=1 PANEL_DOMAIN=prox.example.com bash /tmp/install.sh
+```
+
+Приватный репозиторий (PAT с правом `repo`):
+
+```bash
+apt-get update -y
+apt-get install -y curl sudo
+export GITHUB_TOKEN='ВАШ_PAT'
+curl -fsSL -H "Authorization: token ${GITHUB_TOKEN}" \
+  https://raw.githubusercontent.com/eliot-voodi/brathe_proxy/v2.0_ws/deploy/install.sh \
+  -o /tmp/install.sh
+chmod +x /tmp/install.sh
+sudo GITHUB_TOKEN="${GITHUB_TOKEN}" BRANCH=v2.0_ws NONINTERACTIVE=1 PANEL_DOMAIN=prox.example.com bash /tmp/install.sh
+```
+
+Интерактивно (с TTY), тот же релиз:
+
+```bash
+sudo BRANCH=v2.0_ws bash /tmp/install.sh
+```
+
+Уже установленный каталог (`/opt/proxy-admin-panel`):
+
+```bash
+cd /opt/proxy-admin-panel
+sudo BRANCH=v2.0_ws bash deploy/install.sh
+```
+
+Проверка, что поднялся именно `v2.0_ws`:
+
+```bash
+git -C /opt/proxy-admin-panel rev-parse --abbrev-ref HEAD
+git -C /opt/proxy-admin-panel describe --tags --exact-match
+curl -sS http://127.0.0.1:8003/health
+```
+
+Страница релиза: https://github.com/eliot-voodi/brathe_proxy/releases/tag/v2.0_ws
+
+## Установка на пустую машину (ветка `main`)
+
+Репозиторий: `https://github.com/eliot-voodi/brathe_proxy`. Без `BRANCH=` установщик берёт `main`.
 
 Скрипт `deploy/install.sh` ставит Docker/Compose, клонирует проект, спрашивает порты/пароль/домен и поднимает стек.
 
