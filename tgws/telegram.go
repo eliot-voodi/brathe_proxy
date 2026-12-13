@@ -21,6 +21,7 @@ var telegramNets = mustCIDRs(
 	"91.108.36.0/23",
 	"91.108.56.0/22",
 	"95.161.64.0/20",
+	"91.105.192.0/23",
 )
 
 func mustCIDRs(cidrs ...string) []*net.IPNet {
@@ -66,12 +67,10 @@ func (e wsEndpoint) String() string {
 // Кандидаты: на фильтрующих сетях проходит только часть SNI web.telegram.org.
 // Список свой, без чужих «дефолтных доменов Cloudflare».
 var wsCandidates = []wsEndpoint{
-	{SNI: "venus.web.telegram.org", Host: "venus.web.telegram.org", Path: "/apiws"},
-	{SNI: "vesta.web.telegram.org", Host: "vesta.web.telegram.org", Path: "/apiws"},
-	{SNI: "vesta.web.telegram.org", Host: "kws4.web.telegram.org", Path: "/apiws"},
-	{SNI: "venus.web.telegram.org", Host: "kws2.web.telegram.org", Path: "/apiws"},
-	{SNI: "flora.web.telegram.org", Host: "flora.web.telegram.org", Path: "/apiws"},
-	{SNI: "kws4.web.telegram.org", Host: "kws4.web.telegram.org", Path: "/apiws"},
+	{DialIP: "149.154.167.99", SNI: "venus.web.telegram.org", Host: "venus.web.telegram.org", Path: "/apiws"},
+	{DialIP: "149.154.167.99", SNI: "vesta.web.telegram.org", Host: "vesta.web.telegram.org", Path: "/apiws"},
+	{DialIP: "149.154.167.99", SNI: "vesta.web.telegram.org", Host: "kws4.web.telegram.org", Path: "/apiws"},
+	{DialIP: "149.154.167.99", SNI: "venus.web.telegram.org", Host: "kws2.web.telegram.org", Path: "/apiws"},
 }
 
 type epCache struct {

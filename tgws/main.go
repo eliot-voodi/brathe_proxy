@@ -105,7 +105,7 @@ func serveSOCKS(c net.Conn) error {
 }
 
 func dialUpstream(ctx context.Context, host string, port int) (net.Conn, error) {
-	if port == 443 && isTelegramHost(host) {
+	if isTelegramHost(host) {
 		ws, err := dialTelegramWS(ctx)
 		if err != nil {
 			return nil, err
