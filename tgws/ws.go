@@ -219,11 +219,11 @@ func dialOneWS(ctx context.Context, ep wsEndpoint) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
 	var raw net.Conn
 	var err error
+	target := net.JoinHostPort(ep.SNI, "443")
 	if ep.DialIP != "" {
-		raw, err = dialer.DialContext(ctx, "tcp4", net.JoinHostPort(ep.DialIP, "443"))
-	} else {
-		raw, err = dialer.DialContext(ctx, "tcp4", net.JoinHostPort(ep.SNI, "443"))
+		target = net.JoinHostPort(ep.DialIP, "443")
 	}
+	raw, err = dialer.DialContext(ctx, "tcp4", target)
 	if err != nil {
 		return nil, err
 	}

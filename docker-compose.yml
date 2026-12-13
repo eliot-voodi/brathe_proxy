@@ -81,8 +81,8 @@ services:
       VLESS_CHAIN_PROBE_HOST: ${VLESS_CHAIN_PROBE_HOST:-1.1.1.1}
       VLESS_CHAIN_PROBE_PORT: ${VLESS_CHAIN_PROBE_PORT:-443}
       TGWS_ENABLED: ${TGWS_ENABLED:-true}
-      TGWS_SOCKS_HOST: ${TGWS_SOCKS_HOST:-10.210.99.11}
-      TGWS_SOCKS_PORT: "1080"
+      TGWS_SOCKS_HOST: ${TGWS_SOCKS_HOST:-10.210.99.1}
+      TGWS_SOCKS_PORT: ${TGWS_SOCKS_PORT:-11080}
     volumes:
       - ${PANEL_DATA_HOST_PATH:-./data}:/data
       - /var/run/docker.sock:/var/run/docker.sock
@@ -133,19 +133,18 @@ services:
           - sing-box
           - proxy_sing_box
 
-  # SOCKS5 → wss://*.web.telegram.org/apiws. Нужен MTProto, когда DC :443 недоступны.
-  # Свой код (stdlib), без стороннего бинарника и без VLESS.
+  # SOCKS5 → wss://*.web.telegram.org/apiws. Host-сеть: иначе Docker DNAT :443
+  # заворачивает исходящие к DC на наш Caddy. MTProto ходит сюда через gateway бриджа.
   tgws:
     build:
       context: ./tgws
     image: proxy-admin-panel-tgws:${PANEL_IMAGE_TAG:-local}
     container_name: proxy_tgws
     restart: unless-stopped
+    network_mode: host
     environment:
-      TGWS_LISTEN: 0.0.0.0:1080
+      TGWS_LISTEN: ${TGWS_LISTEN:-0.0.0.0:11080}
       TGWS_MAX_CONNS: ${TGWS_MAX_CONNS:-4096}
-    expose:
-      - "1080"
     healthcheck:
       test: ["CMD", "kill", "-0", "1"]
       interval: 10s
@@ -154,12 +153,6 @@ services:
       start_period: 10s
     mem_limit: 192m
     cpus: "1.0"
-    networks:
-      proxy_internal:
-        ipv4_address: 10.210.99.11
-        aliases:
-          - tgws
-          - proxy_tgws
 
   proxy:
     image: 3proxy/3proxy:latest
