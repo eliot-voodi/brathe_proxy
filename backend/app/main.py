@@ -1939,7 +1939,6 @@ def render_mtproto_config(
         "upstream_unhealthy_fail_threshold = 1000",
         "upstream_connect_budget_ms = 20000",
         "tg_connect = 20",
-        "strict_route = true",
         "",
         "[general.modes]",
         "classic = false",

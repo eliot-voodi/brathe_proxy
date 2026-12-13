@@ -67,8 +67,18 @@ func (e wsEndpoint) String() string {
 // Кандидаты: на фильтрующих сетях проходит только часть SNI web.telegram.org.
 // Список свой, без чужих «дефолтных доменов Cloudflare».
 var wsCandidates = []wsEndpoint{
-	{SNI: "vesta.web.telegram.org", Host: "vesta.web.telegram.org", Path: "/apiws", DialIP: "149.154.167.99"},
-	{SNI: "venus.web.telegram.org", Host: "venus.web.telegram.org", Path: "/apiws", DialIP: "149.154.167.99"},
+	{SNI: "vesta.web.telegram.org", Host: "vesta.web.telegram.org", Path: "/apiws"},
+	{SNI: "venus.web.telegram.org", Host: "venus.web.telegram.org", Path: "/apiws"},
+}
+
+// IPv4 DC, куда с этой сети вообще доходит TCP:443. Не резолвим имя —
+// локальный DNS отдаёт IP самой VPS, и сокет уезжает в Caddy.
+var webDialIPs = []string{
+	"149.154.175.50",
+	"149.154.167.91",
+	"149.154.167.99",
+	"149.154.167.51",
+	"149.154.175.100",
 }
 
 type epCache struct {

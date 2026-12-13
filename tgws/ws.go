@@ -176,11 +176,9 @@ func dialTelegramWS(ctx context.Context) (net.Conn, error) {
 	// Последовательный перебор: параллельный штурм одного IP ловит DPI.
 	var firstErr error
 	for _, ep := range wsCandidates {
-		tryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		c, err := dialOneWS(tryCtx, ep)
-		cancel()
+		c, used, err := raceDialIPs(ctx, ep, webDialIPs)
 		if err == nil {
-			endpointCache.put(ep)
+			endpointCache.put(used)
 			return c, nil
 		}
 		if firstErr == nil {
@@ -191,6 +189,64 @@ func dialTelegramWS(ctx context.Context) (net.Conn, error) {
 		firstErr = fmt.Errorf("no telegram websocket endpoint")
 	}
 	return nil, firstErr
+}
+
+func raceDialIPs(ctx context.Context, ep wsEndpoint, ips []string) (net.Conn, wsEndpoint, error) {
+	if len(ips) == 0 {
+		c, err := dialOneWS(ctx, ep)
+		return c, ep, err
+	}
+	if len(ips) > 3 {
+		ips = ips[:3]
+	}
+	tryCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	type res struct {
+		c   net.Conn
+		ep  wsEndpoint
+		err error
+	}
+	ch := make(chan res, len(ips))
+	for _, ip := range ips {
+		e := ep
+		e.DialIP = ip
+		go func(e wsEndpoint) {
+			c, err := dialOneWS(tryCtx, e)
+			ch <- res{c: c, ep: e, err: err}
+		}(e)
+	}
+	var firstErr error
+	left := len(ips)
+	for left > 0 {
+		select {
+		case r := <-ch:
+			left--
+			if r.err == nil {
+				go func(n int) {
+					for n > 0 {
+						x := <-ch
+						n--
+						if x.err == nil && x.c != nil {
+							_ = x.c.Close()
+						}
+					}
+				}(left)
+				return r.c, r.ep, nil
+			}
+			if firstErr == nil {
+				firstErr = r.err
+			}
+		case <-tryCtx.Done():
+			if firstErr == nil {
+				firstErr = tryCtx.Err()
+			}
+			return nil, ep, firstErr
+		}
+	}
+	if firstErr == nil {
+		firstErr = fmt.Errorf("no telegram websocket ip")
+	}
+	return nil, ep, firstErr
 }
 
 func dialOneWS(ctx context.Context, ep wsEndpoint) (net.Conn, error) {
