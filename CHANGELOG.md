@@ -6,6 +6,7 @@
 - Re-install preserves `.env` secrets and extra keys; does not fail because Docker already owns ports.
 - Caddy serves the admin panel on `https://DOMAIN/` and Telegram WEB proxy on `/telegram/web`.
 - Opens and checks host ports 80/443; writes `WEB_PROXY_PUBLIC_HOST` into `.env`.
+- apt: if `security.debian.org` 404s, install git/curl from the distro suite instead of aborting.
 
 ## 1.1.1 - 2026-12-08
 

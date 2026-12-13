@@ -293,9 +293,32 @@ if [[ "${EXISTING_INSTALL}" -eq 0 ]]; then
   assert_port_free "443" "HTTPS (Caddy)"
 fi
 
+ensure_apt_packages() {
+  apt-get update -y
+  if DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl git openssl; then
+    return 0
+  fi
+  echo "WARNING: apt install failed (often stale security.debian.org 404)."
+  echo "Retrying packages from the distro suite instead of security updates."
+  local codename
+  codename="$(. /etc/os-release; echo "${VERSION_CODENAME:-stable}")"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y \
+    "ca-certificates/${codename}" \
+    "curl/${codename}" \
+    "git/${codename}" \
+    "git-man/${codename}" \
+    "openssl/${codename}" \
+    "libcurl3-gnutls/${codename}" \
+    || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-upgrade ca-certificates curl git openssl \
+    || true
+  if ! command -v git >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+    echo "ERROR: git/curl are required but could not be installed."
+    exit 1
+  fi
+}
+
 echo "Installing system dependencies..."
-apt-get update -y
-apt-get install -y ca-certificates curl git openssl
+ensure_apt_packages
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "Installing Docker..."
