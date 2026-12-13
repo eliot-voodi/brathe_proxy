@@ -7,6 +7,7 @@
 - Caddy serves the admin panel on `https://DOMAIN/` and Telegram WEB proxy on `/telegram/web`.
 - Opens and checks host ports 80/443; writes `WEB_PROXY_PUBLIC_HOST` into `.env`.
 - apt: if `security.debian.org` 404s, install git/curl from the distro suite instead of aborting.
+- Force LF line endings (`.gitattributes`) so `install.sh` / `entrypoint.sh` do not fail with `set: pipefail: invalid option name` after a Windows checkout.
 
 ## 1.1.1 - 2026-12-08
 
