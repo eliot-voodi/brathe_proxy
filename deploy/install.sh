@@ -350,8 +350,8 @@ else
   git_with_auth -C "${INSTALL_DIR}" remote set-url origin "$(clean_repo_url "${REPO_URL_VALUE}")"
 fi
 
-if [[ ! -d "${INSTALL_DIR}/backend" || ! -d "${INSTALL_DIR}/mtproto" || ! -f "${INSTALL_DIR}/docker-compose.yml" ]]; then
-  echo "ERROR: git checkout is incomplete (backend/mtproto missing) in ${INSTALL_DIR}."
+if [[ ! -d "${INSTALL_DIR}/backend" || ! -d "${INSTALL_DIR}/mtproto" || ! -d "${INSTALL_DIR}/tgws" || ! -f "${INSTALL_DIR}/docker-compose.yml" ]]; then
+  echo "ERROR: git checkout is incomplete (backend/mtproto/tgws missing) in ${INSTALL_DIR}."
   echo "Fix: cd ${INSTALL_DIR} && git fetch origin && git reset --hard origin/${BRANCH_VALUE}"
   exit 1
 fi
@@ -399,6 +399,10 @@ TMP_ENV="$(mktemp)"
   echo "TRAFFIC_SAMPLES_RETENTION_HOURS=${TRAFFIC_SAMPLES_RETENTION_HOURS}"
   echo "SINGBOX_SOCKS_HOST=$(quote_env_value "${SINGBOX_SOCKS_HOST}")"
   echo "SINGBOX_SOCKS_PORT=${SINGBOX_SOCKS_PORT}"
+  echo "TGWS_ENABLED=$(quote_env_value "${TGWS_ENABLED:-true}")"
+  echo "TGWS_SOCKS_HOST=$(quote_env_value "${TGWS_SOCKS_HOST:-10.210.99.11}")"
+  echo "TGWS_SOCKS_PORT=${TGWS_SOCKS_PORT:-1080}"
+  echo "TGWS_MAX_CONNS=${TGWS_MAX_CONNS:-4096}"
   echo "PANEL_DATA_HOST_PATH=$(quote_env_value "${PANEL_DATA_DIR}")"
   echo "PANEL_IMAGE_TAG=$(quote_env_value "${PANEL_IMAGE_TAG}")"
   echo "PANEL_GIT_REVISION=$(quote_env_value "${PANEL_GIT_REVISION}")"

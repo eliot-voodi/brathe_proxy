@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.3 - 2026-12-13
+
+- Built-in `tgws` SOCKS5→WebSocket egress for MTProto (Telegram Web `/apiws`), so DC `:443` blocks do not require an external VLESS.
+- Own small Go process (stdlib only), capped at ~4k connections / 192MB — not Flowseal/tg-ws-proxy.
+
 ## 1.1.2 - 2026-12-13
 
 - Installer works unattended over SSH (`NONINTERACTIVE=1` / no TTY): `read` no longer aborts `set -e`.
