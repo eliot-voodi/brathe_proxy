@@ -398,7 +398,23 @@ function userRowActionsMenuHtml(user) {
 function webProxyLink(user) {
   const raw = String(user.mtproto_secret || "").toLowerCase();
   const core = /^(ee|dd)/.test(raw) && raw.length >= 34 ? raw.slice(2, 34) : raw.slice(0, 32);
-  return `tg://webproxy?server=${encodeURIComponent(panelMeta.web_proxy_host || "")}&secret=dd${core}`;
+  const host = panelMeta.web_proxy_host || "";
+  const basePath = String(panelMeta.web_proxy_base_path || "").replace(/^\/+|\/+$/g, "");
+  if (!basePath) {
+    return `tg://webproxy?server=${encodeURIComponent(host)}&secret=dd${core}`;
+  }
+  const bytes = new Uint8Array(2 + core.length / 2);
+  bytes[0] = 0x70;
+  bytes[1] = 0xdd;
+  for (let i = 0; i < core.length; i += 2) {
+    bytes[2 + i / 2] = parseInt(core.slice(i, i + 2), 16);
+  }
+  let bin = "";
+  bytes.forEach((b) => {
+    bin += String.fromCharCode(b);
+  });
+  const secretB64 = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  return `tg://webproxy?server=${encodeURIComponent(`${host}/${basePath}`)}&secret=${secretB64}`;
 }
 
 function bindUserRowActions(tr, user) {

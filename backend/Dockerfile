@@ -20,6 +20,6 @@ COPY static /app/static
 ARG PANEL_GIT_REVISION=unknown
 RUN printf '%s\n' "${PANEL_GIT_REVISION}" > /app/.git-revision
 
-EXPOSE 8000
+EXPOSE 8003
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8003"]

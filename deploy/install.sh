@@ -6,12 +6,20 @@ if [[ "${EUID}" -ne 0 ]]; then
   exit 1
 fi
 
+# Unattended deploy over SSH has no TTY: `read` returns 1 and used to abort
+# the whole script because of `set -e`. Use env vars / defaults instead.
+noninteractive() {
+  [[ -n "${NONINTERACTIVE:-}" ]] || [[ ! -t 0 ]]
+}
+
 prompt_secret() {
   local message="$1"
-  local answer
-  read -r -s -p "${message}: " answer
-  # Keep newline for terminal UX, but print to stderr so it is not captured
-  # by command substitution when assigning password variables.
+  local answer=""
+  if noninteractive; then
+    echo ""
+    return 0
+  fi
+  read -r -s -p "${message}: " answer || true
   printf '\n' >&2
   echo "${answer}"
 }
@@ -19,8 +27,12 @@ prompt_secret() {
 prompt_text() {
   local message="$1"
   local default_value="$2"
-  local answer
-  read -r -p "${message} [${default_value}]: " answer
+  local answer=""
+  if noninteractive; then
+    echo "${default_value}"
+    return 0
+  fi
+  read -r -p "${message} [${default_value}]: " answer || true
   if [[ -z "${answer}" ]]; then
     echo "${default_value}"
   else
@@ -32,8 +44,13 @@ prompt_port() {
   local message="$1"
   local default_value="$2"
   local answer
+  if noninteractive; then
+    echo "${default_value}"
+    return 0
+  fi
   while true; do
-    read -r -p "${message} [${default_value}]: " answer
+    answer=""
+    read -r -p "${message} [${default_value}]: " answer || true
     if [[ -z "${answer}" ]]; then
       answer="${default_value}"
     fi
@@ -126,12 +143,34 @@ assert_port_free() {
   fi
 }
 
+env_file_get() {
+  local file="$1"
+  local key="$2"
+  local line value
+  [[ -f "${file}" ]] || return 0
+  line="$(grep -E "^${key}=" "${file}" | tail -n 1 || true)"
+  [[ -n "${line}" ]] || return 0
+  value="${line#*=}"
+  value="${value%$'\r'}"
+  if [[ "${value}" == \'*\' ]]; then
+    value="${value:1:-1}"
+    value="${value//\'\"\'\"\'/\'}"
+  elif [[ "${value}" == \"*\" ]]; then
+    value="${value:1:-1}"
+  fi
+  printf '%s' "${value}"
+}
+
 echo "== Proxy Admin Panel installer =="
 
 REPO_URL_VALUE="${REPO_URL:-https://github.com/eliot-voodi/brathe_proxy.git}"
 BRANCH_VALUE="${BRANCH:-main}"
 INSTALL_DIR="${INSTALL_DIR:-/opt/proxy-admin-panel}"
-ADMIN_USERNAME="admin"
+ADMIN_USERNAME="${ADMIN_USERNAME:-admin}"
+EXISTING_INSTALL=0
+if [[ -d "${INSTALL_DIR}/.git" && -f "${INSTALL_DIR}/docker-compose.yml" ]]; then
+  EXISTING_INSTALL=1
+fi
 
 git_with_auth() {
   GIT_TERMINAL_PROMPT=0 git "$@"
@@ -156,12 +195,29 @@ authenticated_repo_url() {
   fi
 }
 
-PANEL_PORT="$(prompt_port "Panel port" "8003")"
-HTTP_PROXY_PORT="$(prompt_port "HTTP proxy port" "13128")"
+DEFAULT_PANEL_PORT="${PANEL_PORT:-$(env_file_get "${INSTALL_DIR}/.env" PANEL_PORT)}"
+DEFAULT_PANEL_PORT="${DEFAULT_PANEL_PORT:-8003}"
+DEFAULT_HTTP_PORT="${HTTP_PROXY_PORT:-$(env_file_get "${INSTALL_DIR}/.env" HTTP_PROXY_PORT)}"
+DEFAULT_HTTP_PORT="${DEFAULT_HTTP_PORT:-13128}"
+DEFAULT_DOMAIN="${PANEL_DOMAIN:-$(env_file_get "${INSTALL_DIR}/.env" WEB_PROXY_PUBLIC_HOST)}"
+DEFAULT_DOMAIN="${DEFAULT_DOMAIN:-$(env_file_get "${INSTALL_DIR}/.env" MTPROTO_PUBLIC_HOST)}"
+DEFAULT_DOMAIN="${DEFAULT_DOMAIN:-}"
 
-ADMIN_PASSWORD="$(prompt_secret "Admin password (leave empty for random)")"
-if [[ -z "${ADMIN_PASSWORD}" ]]; then
-  ADMIN_PASSWORD="$(random_string)"
+PANEL_PORT="$(prompt_port "Panel port" "${DEFAULT_PANEL_PORT}")"
+HTTP_PROXY_PORT="$(prompt_port "HTTP proxy port" "${DEFAULT_HTTP_PORT}")"
+
+if [[ -n "${ADMIN_PASSWORD:-}" ]]; then
+  :
+else
+  EXISTING_PASSWORD="$(env_file_get "${INSTALL_DIR}/.env" ADMIN_PASSWORD || true)"
+  if [[ -n "${EXISTING_PASSWORD}" ]]; then
+    ADMIN_PASSWORD="${EXISTING_PASSWORD}"
+  else
+    ADMIN_PASSWORD="$(prompt_secret "Admin password (leave empty for random)")"
+    if [[ -z "${ADMIN_PASSWORD}" ]]; then
+      ADMIN_PASSWORD="$(random_string)"
+    fi
+  fi
 fi
 while contains_newline "${ADMIN_PASSWORD}"; do
   ADMIN_PASSWORD="$(prompt_secret "Password has newline chars, enter again")"
@@ -170,7 +226,7 @@ while contains_newline "${ADMIN_PASSWORD}"; do
   fi
 done
 
-PANEL_DOMAIN_RAW="$(prompt_text "Panel domain for public links (required for MTProto faketls)" "")"
+PANEL_DOMAIN_RAW="$(prompt_text "Panel domain for public links (required for MTProto faketls)" "${DEFAULT_DOMAIN}")"
 PANEL_DOMAIN="$(sanitize_domain "${PANEL_DOMAIN_RAW}")"
 
 PROXY_PUBLIC_HOST="auto"
@@ -202,10 +258,18 @@ MTPROTO_SECRET_MODE="${MTPROTO_SECRET_MODE:-faketls}"
 # чтобы 3proxy parent гарантированно работал без DNS-резолва имени.
 SINGBOX_SOCKS_HOST="${SINGBOX_SOCKS_HOST:-10.210.99.10}"
 SINGBOX_SOCKS_PORT="${SINGBOX_SOCKS_PORT:-1080}"
+WEB_PROXY_ENABLED="${WEB_PROXY_ENABLED:-true}"
+WEB_PROXY_PUBLIC_HOST="${WEB_PROXY_PUBLIC_HOST:-${PANEL_DOMAIN}}"
+WEB_PROXY_BASE_PATH="${WEB_PROXY_BASE_PATH:-telegram/web}"
+WEB_PROXY_INTERNAL_PORT="${WEB_PROXY_INTERNAL_PORT:-18080}"
+WEB_PROXY_CARRIER="${WEB_PROXY_CARRIER:-https}"
+CADDY_EMAIL="${CADDY_EMAIL:-admin@${PANEL_DOMAIN:-localhost}}"
+PANEL_TRUST_X_FORWARDED_FOR="${PANEL_TRUST_X_FORWARDED_FOR:-true}"
 
 if [[ "${MTPROTO_SECRET_MODE}" == "faketls" && -z "${PANEL_DOMAIN}" ]]; then
   echo "ERROR: For MTProto faketls you must specify panel domain."
   echo "Reason: without domain, SNI/DNS mismatch often makes Telegram show 'proxy unavailable'."
+  echo "Unattended: PANEL_DOMAIN=prox.example.com NONINTERACTIVE=1 sudo -E bash deploy/install.sh"
   exit 1
 fi
 
@@ -220,9 +284,14 @@ if [[ -n "${PANEL_DOMAIN}" ]]; then
   fi
 fi
 
-assert_port_free "${PANEL_PORT}" "Panel"
-assert_port_free "${HTTP_PROXY_PORT}" "HTTP proxy"
-assert_port_free "${MTPROTO_PUBLIC_PORT}" "MTProto"
+# Updating an existing stack already owns these ports — do not fail the reinstall.
+if [[ "${EXISTING_INSTALL}" -eq 0 ]]; then
+  assert_port_free "${PANEL_PORT}" "Panel"
+  assert_port_free "${HTTP_PROXY_PORT}" "HTTP proxy"
+  assert_port_free "${MTPROTO_PUBLIC_PORT}" "MTProto"
+  assert_port_free "80" "HTTP/ACME (Caddy)"
+  assert_port_free "443" "HTTPS (Caddy)"
+fi
 
 echo "Installing system dependencies..."
 apt-get update -y
@@ -270,12 +339,17 @@ echo "Deploying git revision ${PANEL_IMAGE_TAG} (${PANEL_GIT_REVISION})"
 export PANEL_GIT_REVISION
 export PANEL_IMAGE_TAG
 
-PANEL_SECRET_KEY="$(random_string)"
+ENV_PATH="${INSTALL_DIR}/.env"
+PANEL_SECRET_KEY="$(env_file_get "${ENV_PATH}" PANEL_SECRET_KEY)"
+if [[ -z "${PANEL_SECRET_KEY}" ]]; then
+  PANEL_SECRET_KEY="$(random_string)"
+fi
 
 PANEL_DATA_DIR="${INSTALL_DIR}/data"
 mkdir -p "${PANEL_DATA_DIR}"
 chmod 755 "${PANEL_DATA_DIR}"
 
+TMP_ENV="$(mktemp)"
 {
   echo "PANEL_PORT=${PANEL_PORT}"
   echo "HTTP_PROXY_PORT=${HTTP_PROXY_PORT}"
@@ -287,6 +361,13 @@ chmod 755 "${PANEL_DATA_DIR}"
   echo "MTPROTO_PUBLIC_PORT=${MTPROTO_PUBLIC_PORT}"
   echo "MTPROTO_SECRET_MODE=$(quote_env_value "${MTPROTO_SECRET_MODE}")"
   echo "MTPROTO_FAKE_TLS_DOMAIN=$(quote_env_value "${MTPROTO_FAKE_TLS_DOMAIN}")"
+  echo "WEB_PROXY_ENABLED=$(quote_env_value "${WEB_PROXY_ENABLED}")"
+  echo "WEB_PROXY_PUBLIC_HOST=$(quote_env_value "${WEB_PROXY_PUBLIC_HOST}")"
+  echo "WEB_PROXY_BASE_PATH=$(quote_env_value "${WEB_PROXY_BASE_PATH}")"
+  echo "WEB_PROXY_INTERNAL_PORT=${WEB_PROXY_INTERNAL_PORT}"
+  echo "WEB_PROXY_CARRIER=$(quote_env_value "${WEB_PROXY_CARRIER}")"
+  echo "CADDY_EMAIL=$(quote_env_value "${CADDY_EMAIL}")"
+  echo "PANEL_TRUST_X_FORWARDED_FOR=$(quote_env_value "${PANEL_TRUST_X_FORWARDED_FOR}")"
   echo "PROXY_LOGDUMP_BYTES=${PROXY_LOGDUMP_BYTES}"
   echo "TRAFFIC_POLL_INTERVAL_SECONDS=${TRAFFIC_POLL_INTERVAL_SECONDS}"
   echo "TRAFFIC_SAMPLING_INTERVAL_SECONDS=${TRAFFIC_SAMPLING_INTERVAL_SECONDS}"
@@ -298,12 +379,27 @@ chmod 755 "${PANEL_DATA_DIR}"
   echo "PANEL_DATA_HOST_PATH=$(quote_env_value "${PANEL_DATA_DIR}")"
   echo "PANEL_IMAGE_TAG=$(quote_env_value "${PANEL_IMAGE_TAG}")"
   echo "PANEL_GIT_REVISION=$(quote_env_value "${PANEL_GIT_REVISION}")"
-} >"${INSTALL_DIR}/.env"
+} >"${TMP_ENV}"
+
+# Keep extra secrets (Telegram bot, VLESS, allow-ips) from a previous .env.
+if [[ -f "${ENV_PATH}" ]]; then
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    [[ -z "${line}" || "${line}" == \#* ]] && continue
+    key="${line%%=*}"
+    [[ "${key}" == "${line}" ]] && continue
+    if ! grep -qE "^${key}=" "${TMP_ENV}"; then
+      printf '%s\n' "${line}" >>"${TMP_ENV}"
+    fi
+  done <"${ENV_PATH}"
+fi
+mv "${TMP_ENV}" "${ENV_PATH}"
 
 echo "Opening firewall ports (best effort)..."
 open_port_best_effort "${PANEL_PORT}"
 open_port_best_effort "${HTTP_PROXY_PORT}"
 open_port_best_effort "${MTPROTO_PUBLIC_PORT}"
+open_port_best_effort 80
+open_port_best_effort 443
 
 echo "Starting stack..."
 docker compose -f "${INSTALL_DIR}/docker-compose.yml" --env-file "${INSTALL_DIR}/.env" up -d --build
@@ -320,12 +416,20 @@ fi
 
 echo
 echo "== Installed successfully =="
-echo "Panel URL: http://<server-ip>:${PANEL_PORT}"
+if [[ -n "${PANEL_DOMAIN}" ]]; then
+  echo "Panel URL: https://${PANEL_DOMAIN}"
+else
+  echo "Panel URL: http://<server-ip>:${PANEL_PORT}"
+fi
 echo "Admin username: ${ADMIN_USERNAME}"
 echo "Admin password: ${ADMIN_PASSWORD}"
 echo "HTTP proxy port: ${HTTP_PROXY_PORT}"
 echo "Host data directory (SQLite DB, backups): ${PANEL_DATA_DIR}"
 echo "MTProto host: ${MTPROTO_PUBLIC_HOST}"
 echo "MTProto port: ${MTPROTO_PUBLIC_PORT}"
+if [[ -n "${WEB_PROXY_PUBLIC_HOST}" ]]; then
+  echo "WEB proxy: https://${WEB_PROXY_PUBLIC_HOST}/${WEB_PROXY_BASE_PATH}"
+fi
 echo
 echo "Saved credentials/env file: ${INSTALL_DIR}/.env"
+echo "Unattended rerun: NONINTERACTIVE=1 PANEL_DOMAIN=${PANEL_DOMAIN:-your.domain} sudo -E bash deploy/install.sh"

@@ -102,6 +102,7 @@ WEB_PROXY_INTERNAL_PORT = int(os.environ.get("WEB_PROXY_INTERNAL_PORT", "18080")
 WEB_PROXY_TRUSTED_CIDR = os.environ.get("WEB_PROXY_TRUSTED_CIDR", "10.210.99.20/32").strip()
 WEB_PROXY_CARRIER = os.environ.get("WEB_PROXY_CARRIER", "https").strip() or "https"
 WEB_PROXY_DECOY_DIR = os.environ.get("WEB_PROXY_DECOY_DIR", "/config/web-decoy").strip()
+WEB_PROXY_BASE_PATH = os.environ.get("WEB_PROXY_BASE_PATH", "telegram/web").strip().strip("/")
 ACCESS_RESYNC_INTERVAL_SECONDS = float(os.environ.get("ACCESS_RESYNC_INTERVAL_SECONDS", "30"))
 VLESS_CHAIN_PROBE_TIMEOUT = float(os.environ.get("VLESS_CHAIN_PROBE_TIMEOUT", "4"))
 VLESS_CHAIN_PROBE_HOST = os.environ.get("VLESS_CHAIN_PROBE_HOST", "1.1.1.1").strip()
@@ -2010,6 +2011,7 @@ def render_web_section_lines(web_users: list[str]) -> list[str]:
         "",
         "[[web.vhosts]]",
         f"host = {_toml_str(WEB_PROXY_PUBLIC_HOST)}",
+        f"base_path = {_toml_str(WEB_PROXY_BASE_PATH)}",
         f"public_addr = {_toml_str(web_proxy_public_ip() + ':443')}",
         "",
         "[web.vhosts.decoy]",
@@ -2052,7 +2054,13 @@ def ensure_web_decoy_site() -> None:
 
 def user_web_proxy_link(secret: str) -> str:
     core = mtproto_secret_to_telemt_user_secret(secret)
-    return f"tg://webproxy?server={quote(WEB_PROXY_PUBLIC_HOST)}&secret=dd{core}"
+    if not WEB_PROXY_BASE_PATH:
+        return f"tg://webproxy?server={quote(WEB_PROXY_PUBLIC_HOST)}&secret=dd{core}"
+    # Path vhost: secret is unpadded base64url of 0x70 || 0xdd || 16-byte user secret.
+    marked = bytes([0x70, 0xDD]) + bytes.fromhex(core)
+    secret_b64 = base64.urlsafe_b64encode(marked).decode("ascii").rstrip("=")
+    server = quote(f"{WEB_PROXY_PUBLIC_HOST}/{WEB_PROXY_BASE_PATH}", safe="")
+    return f"tg://webproxy?server={server}&secret={secret_b64}"
 
 
 def sync_mtproto_config(session: Session, *, apply_upstream_chain: bool) -> None:
@@ -3728,6 +3736,7 @@ def meta(request: Request, _auth: str = Depends(require_auth)):
         "proxy_public_mtproto_port": MTPROTO_PUBLIC_PORT,
         "web_proxy_enabled": web_proxy_runtime_enabled(),
         "web_proxy_host": WEB_PROXY_PUBLIC_HOST,
+        "web_proxy_base_path": WEB_PROXY_BASE_PATH,
         "vless_active": vless_active,
         "vless_clients_chained": vless_clients_chained_flag,
         "vless_singbox_restart_pending": vless_pending,

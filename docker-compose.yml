@@ -51,6 +51,7 @@ services:
       WEB_PROXY_PUBLIC_HOST: ${WEB_PROXY_PUBLIC_HOST:-${MTPROTO_PUBLIC_HOST:-}}
       WEB_PROXY_PUBLIC_IP: ${WEB_PROXY_PUBLIC_IP:-}
       WEB_PROXY_INTERNAL_PORT: ${WEB_PROXY_INTERNAL_PORT:-18080}
+      WEB_PROXY_BASE_PATH: ${WEB_PROXY_BASE_PATH:-telegram/web}
       WEB_PROXY_TRUSTED_CIDR: 10.210.99.20/32
       WEB_PROXY_CARRIER: ${WEB_PROXY_CARRIER:-https}
       # Low-load mode: less frequent log polling, sampling, and DB writes.
@@ -163,16 +164,18 @@ services:
     networks:
       - proxy_internal
 
-  # TLS-терминатор для Telegram WEB-прокси: https://WEB_PROXY_PUBLIC_HOST:443 -> mtproto:18080.
+  # TLS: панель на https://HOST/, Telegram WEB-прокси на https://HOST/telegram/web.
   caddy:
     image: caddy:2
     container_name: proxy_web_caddy
     restart: unless-stopped
     depends_on:
       - mtproto
+      - backend
     environment:
       WEB_PROXY_PUBLIC_HOST: ${WEB_PROXY_PUBLIC_HOST:-${MTPROTO_PUBLIC_HOST:-}}
       WEB_PROXY_INTERNAL_PORT: ${WEB_PROXY_INTERNAL_PORT:-18080}
+      CADDY_EMAIL: ${CADDY_EMAIL:-admin@localhost}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ${PANEL_DATA_HOST_PATH:-./data}/runtime/caddy:/data

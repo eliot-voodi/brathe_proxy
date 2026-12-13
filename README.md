@@ -2,7 +2,7 @@
 
 Админ-панель для управления прокси-пользователями с протоколами `HTTP` и `MTProto` в контейнерах Docker.
 
-Текущий релиз: `1.0.1` (см. `CHANGELOG.md`).
+Текущий релиз: `1.1.2` (см. `CHANGELOG.md`).
 
 ## Что умеет
 
@@ -15,7 +15,7 @@
 - авторизация в админ-панель (сессионная cookie);
 - копирование HTTP-доступа и `tg://proxy` ссылки MTProto;
 - MTProto прокси с индивидуальным секретом на пользователя;
-- Telegram WEB-прокси (`tg://webproxy`, Telegram Desktop 7.1.2+ / мобильные с 08.10.2026): telemt WEB listener за Caddy на `:443`, тот же секрет, что у MTProto (режим `dd`). Нужны домен `WEB_PROXY_PUBLIC_HOST` (по умолчанию `MTPROTO_PUBLIC_HOST`) и свободные порты 80/443;
+- Telegram WEB-прокси (`tg://webproxy`, Telegram Desktop 7.1.2+ / мобильные с 08.10.2026): telemt WEB listener за Caddy на `:443`, путь `/telegram/web`, тот же секрет, что у MTProto (режим `dd`). Панель — `https://DOMAIN/`. Нужны домен `WEB_PROXY_PUBLIC_HOST` (по умолчанию `MTPROTO_PUBLIC_HOST`) и свободные порты 80/443;
 - вкладка графиков утилизации трафика с фильтром по пользователю.
 
 ## Быстрый старт
@@ -76,6 +76,12 @@ chmod +x /tmp/install.sh
 sudo bash /tmp/install.sh
 ```
 
+Без TTY (SSH/CI):
+
+```bash
+sudo NONINTERACTIVE=1 PANEL_DOMAIN=prox.example.com bash /tmp/install.sh
+```
+
 Либо из уже склонированного каталога:
 
 ```bash
@@ -130,12 +136,12 @@ export PANEL_GIT_REVISION="$(git rev-parse HEAD)"
 docker compose --env-file .env up -d --build
 ```
 
-Проверка, что поднялась нужная ревизия: `curl -sS http://127.0.0.1:8000/health` — в JSON будет поле `revision` (полный SHA коммита, зашитый при сборке образа).
+Проверка, что поднялась нужная ревизия: `curl -sS http://127.0.0.1:8003/health` — в JSON будет поле `revision` (полный SHA коммита, зашитый при сборке образа).
 
 ## Проверка здоровья
 
 ```bash
-curl -fsS http://localhost:8000/health
+curl -fsS http://localhost:8003/health
 ```
 
 ## Очистка БД от мусора
