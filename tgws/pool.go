@@ -10,8 +10,13 @@ import (
 // Готовые WSS-сессии: медиа в Telegram открывает много коротких DC-коннектов.
 // Новый TLS+WS на каждый SOCKS — секунды задержки и обрывы. Пул держит уже
 // прожатые рукопожатия.
+type agedConn struct {
+	net.Conn
+	born time.Time
+}
+
 type wsPool struct {
-	ch     chan net.Conn
+	ch       chan net.Conn
 	inflight atomic.Int32
 }
 
@@ -27,17 +32,47 @@ func newWSPool(size int) *wsPool {
 	return p
 }
 
+func unwrap(c net.Conn) net.Conn {
+	if a, ok := c.(*agedConn); ok {
+		return a.Conn
+	}
+	return c
+}
+
+func fresh(c net.Conn) bool {
+	a, ok := c.(*agedConn)
+	if !ok {
+		return true
+	}
+	if time.Since(a.born) < 12*time.Second {
+		return true
+	}
+	_ = a.Close()
+	return false
+}
+
 func (p *wsPool) get(ctx context.Context) (net.Conn, error) {
-	select {
-	case c := <-p.ch:
-		go p.fill()
-		return c, nil
-	default:
+	for {
+		select {
+		case c := <-p.ch:
+			if !fresh(c) {
+				go p.fill()
+				continue
+			}
+			go p.fill()
+			return unwrap(c), nil
+		default:
+		}
+		break
 	}
 	select {
 	case c := <-p.ch:
+		if !fresh(c) {
+			go p.fill()
+			return dialTelegramWS(ctx)
+		}
 		go p.fill()
-		return c, nil
+		return unwrap(c), nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-time.After(200 * time.Millisecond):
@@ -58,7 +93,7 @@ func (p *wsPool) fill() {
 		return
 	}
 	select {
-	case p.ch <- c:
+	case p.ch <- &agedConn{Conn: c, born: time.Now()}:
 	default:
 		_ = c.Close()
 	}

@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -179,6 +180,7 @@ func dialTelegramWS(ctx context.Context) (net.Conn, error) {
 		c, used, err := raceDialIPs(ctx, ep, webDialIPs)
 		if err == nil {
 			endpointCache.put(used)
+			log.Printf("ws ok %s %s", used.SNI, used.DialIP)
 			return c, nil
 		}
 		if firstErr == nil {
@@ -196,8 +198,22 @@ func raceDialIPs(ctx context.Context, ep wsEndpoint, ips []string) (net.Conn, ws
 		c, err := dialOneWS(ctx, ep)
 		return c, ep, err
 	}
-	if len(ips) > 3 {
-		ips = ips[:3]
+	first := ips[0]
+	rest := ips[1:]
+	if len(rest) > 2 {
+		rest = rest[:2]
+	}
+	tryFirst, cancelFirst := context.WithTimeout(ctx, 4*time.Second)
+	e0 := ep
+	e0.DialIP = first
+	c0, err0 := dialOneWS(tryFirst, e0)
+	cancelFirst()
+	if err0 == nil {
+		return c0, e0, nil
+	}
+	ips = rest
+	if len(ips) == 0 {
+		return nil, ep, err0
 	}
 	tryCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
