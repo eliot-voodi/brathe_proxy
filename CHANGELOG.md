@@ -7,6 +7,7 @@
 - Встроенный `tgws`: SOCKS5 → WebSocket Telegram (`/apiws`), MTProto без внешнего VLESS.
 - Клиентский MTProto по-прежнему на порту **2053**.
 - Панель HTTPS на домене, WEB-прокси на `/telegram/web`.
+- tgws: пул готовых WSS (быстрее медиа), telemt не отключает SOCKS из‑за health-check DC.
 
 ## 1.1.3 - 2026-12-13
 

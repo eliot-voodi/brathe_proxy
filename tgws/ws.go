@@ -94,14 +94,16 @@ func (w *wsConn) writeFrame(opcode byte, payload []byte) error {
 		hdr = append(hdr, ext[:]...)
 	}
 	hdr = append(hdr, maskKey[:]...)
-	masked := maskXOR(payload, maskKey)
+	if n > 0 {
+		maskXORInPlace(payload, maskKey)
+	}
 	if _, err := w.c.Write(hdr); err != nil {
 		return err
 	}
 	if n == 0 {
 		return nil
 	}
-	_, err := w.c.Write(masked)
+	_, err := w.c.Write(payload)
 	return err
 }
 
@@ -150,12 +152,18 @@ func (w *wsConn) readFrame() (byte, []byte, error) {
 }
 
 func maskXOR(data []byte, key [4]byte) []byte {
-	out := make([]byte, len(data))
-	for i := range data {
-		out[i] = data[i] ^ key[i&3]
-	}
+	out := append([]byte(nil), data...)
+	maskXORInPlace(out, key)
 	return out
 }
+
+func maskXORInPlace(data []byte, key [4]byte) {
+	for i := range data {
+		data[i] ^= key[i&3]
+	}
+}
+
+var tlsSessions = tls.NewLRUClientSessionCache(128)
 
 func dialTelegramWS(ctx context.Context) (net.Conn, error) {
 	if ep, ok := endpointCache.get(); ok {
@@ -168,7 +176,7 @@ func dialTelegramWS(ctx context.Context) (net.Conn, error) {
 	// Последовательный перебор: параллельный штурм одного IP ловит DPI.
 	var firstErr error
 	for _, ep := range wsCandidates {
-		tryCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		tryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		c, err := dialOneWS(tryCtx, ep)
 		cancel()
 		if err == nil {
@@ -186,7 +194,7 @@ func dialTelegramWS(ctx context.Context) (net.Conn, error) {
 }
 
 func dialOneWS(ctx context.Context, ep wsEndpoint) (net.Conn, error) {
-	dialer := &net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}
+	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
 	var raw net.Conn
 	var err error
 	target := net.JoinHostPort(ep.SNI, "443")
@@ -197,11 +205,17 @@ func dialOneWS(ctx context.Context, ep wsEndpoint) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	if tcp, ok := raw.(*net.TCPConn); ok {
+		_ = tcp.SetNoDelay(true)
+		_ = tcp.SetKeepAlive(true)
+		_ = tcp.SetKeepAlivePeriod(30 * time.Second)
+	}
 	cfg := &tls.Config{
 		ServerName:         ep.SNI,
 		MinVersion:         tls.VersionTLS12,
 		InsecureSkipVerify: false,
 		NextProtos:         []string{"http/1.1"},
+		ClientSessionCache: tlsSessions,
 	}
 	tc := tls.Client(raw, cfg)
 	if err := tc.HandshakeContext(ctx); err != nil {

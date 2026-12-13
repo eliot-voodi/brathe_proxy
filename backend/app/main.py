@@ -1935,6 +1935,11 @@ def render_mtproto_config(
         # хосте не поднимается — поэтому при цепочке middle proxy выключен.
         "use_middle_proxy = false" if apply_upstream_chain else "use_middle_proxy = true",
         'log_level = "normal"',
+        # Иначе telemt помечает SOCKS мёртвым (нужно 3/6 DC) и чат «то живой, то нет».
+        "upstream_unhealthy_fail_threshold = 1000",
+        "upstream_connect_budget_ms = 20000",
+        "tg_connect = 20",
+        "strict_route = true",
         "",
         "[general.modes]",
         "classic = false",

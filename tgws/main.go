@@ -42,7 +42,9 @@ func main() {
 	listen := getenv("TGWS_LISTEN", "0.0.0.0:1080")
 	maxConns := getenvInt("TGWS_MAX_CONNS", 4096)
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
-	log.Printf("tgws listen %s max_conns=%d", listen, maxConns)
+	poolSize := getenvInt("TGWS_POOL", 24)
+	ready = newWSPool(poolSize)
+	log.Printf("tgws listen %s max_conns=%d pool=%d", listen, maxConns, poolSize)
 
 	ln, err := net.Listen("tcp4", listen)
 	if err != nil {
@@ -54,7 +56,7 @@ func main() {
 		t := time.NewTicker(30 * time.Second)
 		defer t.Stop()
 		for range t.C {
-			log.Printf("tgws live_conns=%d cache=%s", live.Load(), endpointCache.snapshot())
+			log.Printf("tgws live_conns=%d pooled=%d cache=%s", live.Load(), len(ready.ch), endpointCache.snapshot())
 		}
 	}()
 	for {
@@ -84,13 +86,18 @@ func main() {
 
 func serveSOCKS(c net.Conn) error {
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(15 * time.Second))
+	if tcp, ok := c.(*net.TCPConn); ok {
+		_ = tcp.SetNoDelay(true)
+		_ = tcp.SetKeepAlive(true)
+		_ = tcp.SetKeepAlivePeriod(30 * time.Second)
+	}
+	_ = c.SetDeadline(time.Now().Add(20 * time.Second))
 	host, port, err := socks5Handshake(c)
 	if err != nil {
 		return err
 	}
 	_ = c.SetDeadline(time.Time{})
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	up, err := dialUpstream(ctx, host, port)
 	cancel()
 	if err != nil {
@@ -106,11 +113,7 @@ func serveSOCKS(c net.Conn) error {
 
 func dialUpstream(ctx context.Context, host string, port int) (net.Conn, error) {
 	if isTelegramHost(host) {
-		ws, err := dialTelegramWS(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return ws, nil
+		return ready.get(ctx)
 	}
 	d := net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}
 	var nd net.Conn
@@ -129,10 +132,10 @@ func dialUpstream(ctx context.Context, host string, port int) (net.Conn, error) 
 func splice(a, b net.Conn) error {
 	errc := make(chan error, 2)
 	copy := func(dst, src net.Conn) {
-		buf := make([]byte, 16*1024)
+		buf := make([]byte, 64*1024)
 		_, err := io.CopyBuffer(dst, src, buf)
 		errc <- err
-		_ = dst.SetDeadline(time.Now().Add(200 * time.Millisecond))
+		_ = dst.SetDeadline(time.Now().Add(3 * time.Second))
 	}
 	go copy(a, b)
 	go copy(b, a)
@@ -145,3 +148,5 @@ func splice(a, b net.Conn) error {
 	}
 	return nil
 }
+
+var ready *wsPool

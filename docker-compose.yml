@@ -145,6 +145,7 @@ services:
     environment:
       TGWS_LISTEN: ${TGWS_LISTEN:-0.0.0.0:11080}
       TGWS_MAX_CONNS: ${TGWS_MAX_CONNS:-4096}
+      TGWS_POOL: ${TGWS_POOL:-24}
     healthcheck:
       test: ["CMD", "kill", "-0", "1"]
       interval: 10s

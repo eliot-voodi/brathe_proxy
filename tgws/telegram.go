@@ -67,10 +67,8 @@ func (e wsEndpoint) String() string {
 // Кандидаты: на фильтрующих сетях проходит только часть SNI web.telegram.org.
 // Список свой, без чужих «дефолтных доменов Cloudflare».
 var wsCandidates = []wsEndpoint{
-	{SNI: "venus.web.telegram.org", Host: "venus.web.telegram.org", Path: "/apiws"},
 	{SNI: "vesta.web.telegram.org", Host: "vesta.web.telegram.org", Path: "/apiws"},
-	{DialIP: "149.154.167.99", SNI: "venus.web.telegram.org", Host: "venus.web.telegram.org", Path: "/apiws"},
-	{DialIP: "149.154.167.99", SNI: "vesta.web.telegram.org", Host: "kws4.web.telegram.org", Path: "/apiws"},
+	{SNI: "venus.web.telegram.org", Host: "venus.web.telegram.org", Path: "/apiws"},
 }
 
 type epCache struct {
@@ -92,7 +90,7 @@ func (c *epCache) put(ep wsEndpoint) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ep = ep
-	c.okUntil = time.Now().Add(45 * time.Second)
+	c.okUntil = time.Now().Add(10 * time.Minute)
 }
 
 func (c *epCache) drop(ep wsEndpoint) {
