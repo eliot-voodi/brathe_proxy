@@ -165,48 +165,18 @@ func dialTelegramWS(ctx context.Context) (net.Conn, error) {
 		}
 		endpointCache.drop(ep)
 	}
-	type result struct {
-		c   net.Conn
-		ep  wsEndpoint
-		err error
-	}
-	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
-	ch := make(chan result, len(wsCandidates))
-	for _, ep := range wsCandidates {
-		ep := ep
-		go func() {
-			c, err := dialOneWS(ctx, ep)
-			ch <- result{c: c, ep: ep, err: err}
-		}()
-	}
+	// Последовательный перебор: параллельный штурм одного IP ловит DPI.
 	var firstErr error
-	pending := len(wsCandidates)
-	for pending > 0 {
-		select {
-		case <-ctx.Done():
-			if firstErr != nil {
-				return nil, firstErr
-			}
-			return nil, ctx.Err()
-		case r := <-ch:
-			pending--
-			if r.err != nil {
-				if firstErr == nil {
-					firstErr = r.err
-				}
-				continue
-			}
-			endpointCache.put(r.ep)
-			go func(left int) {
-				for i := 0; i < left; i++ {
-					rr := <-ch
-					if rr.err == nil && rr.c != nil {
-						_ = rr.c.Close()
-					}
-				}
-			}(pending)
-			return r.c, nil
+	for _, ep := range wsCandidates {
+		tryCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		c, err := dialOneWS(tryCtx, ep)
+		cancel()
+		if err == nil {
+			endpointCache.put(ep)
+			return c, nil
+		}
+		if firstErr == nil {
+			firstErr = err
 		}
 	}
 	if firstErr == nil {
@@ -216,7 +186,7 @@ func dialTelegramWS(ctx context.Context) (net.Conn, error) {
 }
 
 func dialOneWS(ctx context.Context, ep wsEndpoint) (net.Conn, error) {
-	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
+	dialer := &net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}
 	var raw net.Conn
 	var err error
 	target := net.JoinHostPort(ep.SNI, "443")
