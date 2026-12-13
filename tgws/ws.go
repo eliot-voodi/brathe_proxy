@@ -201,9 +201,17 @@ func dialOneWS(ctx context.Context, ep wsEndpoint) (net.Conn, error) {
 	if ep.DialIP != "" {
 		target = net.JoinHostPort(ep.DialIP, "443")
 	}
+	host, _, _ := net.SplitHostPort(target)
+	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || !isTelegramHost(ip.String())) {
+		return nil, fmt.Errorf("refuse non-telegram dial %s", target)
+	}
 	raw, err = dialer.DialContext(ctx, "tcp4", target)
 	if err != nil {
 		return nil, err
+	}
+	if rip, ok := raw.RemoteAddr().(*net.TCPAddr); ok && !isTelegramHost(rip.IP.String()) {
+		_ = raw.Close()
+		return nil, fmt.Errorf("refuse non-telegram peer %s", rip.IP)
 	}
 	if tcp, ok := raw.(*net.TCPConn); ok {
 		_ = tcp.SetNoDelay(true)
