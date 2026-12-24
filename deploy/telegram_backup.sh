@@ -276,7 +276,7 @@ run_backup() {
   backup_dir="${panel_data_dir}/backups/telegram"
   ts="$(date -u +%Y%m%d-%H%M%S)"
   backup_file="${backup_dir}/panel-telegram-backup-${ts}.db"
-  archive_file="${backup_file}.gz"
+  archive_file="${backup_dir}/panel-telegram-backup-${ts}.zip"
 
   if [[ ! -f "${db_path}" ]]; then
     echo "ERROR: DB not found: ${db_path}" >&2
@@ -286,7 +286,16 @@ run_backup() {
   run_cleanup_before_backup "${db_path}"
   mkdir -p "${backup_dir}"
   create_sqlite_backup "${db_path}" "${backup_file}"
-  gzip -c "${backup_file}" > "${archive_file}"
+  python3 - "${backup_file}" "${archive_file}" "${ENV_FILE}" <<'PY'
+import sys, zipfile
+from pathlib import Path
+db_path, zip_path, env_path = sys.argv[1:4]
+with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    zf.write(db_path, "panel.db")
+    env = Path(env_path)
+    if env.is_file():
+        zf.write(env, ".env")
+PY
   rm -f "${backup_file}"
 
   caption="Proxy Admin backup ${ts} UTC"

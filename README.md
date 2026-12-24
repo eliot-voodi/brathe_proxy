@@ -2,21 +2,20 @@
 
 Админ-панель для управления прокси-пользователями с протоколами `HTTP` и `MTProto` в контейнерах Docker.
 
-Текущий релиз: `1.1.3` (см. `CHANGELOG.md`).
+Текущий релиз: `3.0` (см. `CHANGELOG.md`).
 
 ## Что умеет
 
-- MTProto выходит на Telegram через встроенный `tgws` (WebSocket к `web.telegram.org`), внешний VLESS для этого не нужен;
 - создание/удаление/редактирование прокси-пользователей;
 - включение/отключение доступа к `HTTP` и `MTProto` отдельно;
 - live-счетчик трафика и количества запросов (входящий/исходящий/общий, обновляется каждые 2 секунды);
-- backup полной SQLite БД панели (`.db`, пользователи, трафик, сэмплы, события лога и т.д.);
-- восстановление из файла `.db` или из legacy JSON (только пользователи);
+- backup панели в ZIP: SQLite БД и `.env` (пользователи, трафик, секреты окружения);
+- восстановление из ZIP, старого `.db`/`.db.gz` или из legacy JSON (только пользователи); при ZIP `.env` записывается обратно и стек пересоздаётся;
 - при восстановлении из бэкапа сохраняются MTProto-секреты (ссылки `tg://proxy` не пересоздаются);
 - авторизация в админ-панель (сессионная cookie);
 - копирование HTTP-доступа и `tg://proxy` ссылки MTProto;
 - MTProto прокси с индивидуальным секретом на пользователя;
-- Telegram WEB-прокси (`tg://webproxy`, Telegram Desktop 7.1.2+ / мобильные с 08.10.2026): telemt WEB listener за Caddy на `:443`, путь `/telegram/web`, тот же секрет, что у MTProto (режим `dd`). Панель — `https://DOMAIN/`. Нужны домен `WEB_PROXY_PUBLIC_HOST` (по умолчанию `MTPROTO_PUBLIC_HOST`) и свободные порты 80/443;
+- Telegram WEB-прокси (`tg://webproxy`, Telegram Desktop 7.1.2+ / мобильные с 08.10.2026): telemt WEB listener за Caddy на `:443`, тот же секрет, что у MTProto (режим `dd`). Нужны домен `WEB_PROXY_PUBLIC_HOST` (по умолчанию `MTPROTO_PUBLIC_HOST`) и свободные порты 80/443;
 - вкладка графиков утилизации трафика с фильтром по пользователю.
 
 ## Быстрый старт
@@ -77,12 +76,6 @@ chmod +x /tmp/install.sh
 sudo bash /tmp/install.sh
 ```
 
-Без TTY (SSH/CI):
-
-```bash
-sudo NONINTERACTIVE=1 PANEL_DOMAIN=prox.example.com bash /tmp/install.sh
-```
-
 Либо из уже склонированного каталога:
 
 ```bash
@@ -99,7 +92,8 @@ sudo bash deploy/install.sh
 - установщик автоматически пытается открыть firewall порты (`panel/http/mtproto`);
 - для MTProto в `.env` автоматически выставляется `MTPROTO_PUBLIC_HOST` и `MTPROTO_FAKE_TLS_DOMAIN` как DNS панели (если домен задан), иначе fallback;
 - для `MTPROTO_SECRET_MODE=faketls` установщик требует указать домен панели (иначе останавливается с ошибкой);
-- если домен панели задан, установщик проверяет, что DNS A-запись домена указывает на внешний IP сервера, и останавливается при mismatch (чтобы избежать MTProto "недоступен").
+- если домен панели задан, установщик проверяет, что DNS A-запись домена указывает на внешний IP сервера, и останавливается при mismatch (чтобы избежать MTProto "недоступен");
+- если задан `CLOUDFLARE_API_TOKEN` (право Zone.DNS Edit), установщик и контейнер `backend` при старте обновляют A-запись домена на текущий IP сервера с TTL 60 секунд. Запись должна быть DNS only: у проксированных записей Cloudflare TTL всегда automatic.
 
 Прокси порты на хосте:
 
@@ -125,6 +119,18 @@ sudo bash deploy/install.sh
 - `PROXY_LOGDUMP_BYTES` (по умолчанию `65536`) — как часто `3proxy` пишет промежуточные записи при длинных сессиях. Больше значение = меньше нагрузка, реже обновления.
 - `TRAFFIC_POLL_INTERVAL_SECONDS` (по умолчанию `8.0`) — как часто backend читает лог и обновляет БД.
 
+## Cloudflare DNS (TTL 1 минута)
+
+В `.env` достаточно токена:
+
+```bash
+CLOUDFLARE_API_TOKEN=ваш_токен
+CLOUDFLARE_DNS_TTL=60
+CLOUDFLARE_DNS_PROXIED=false
+```
+
+После `docker compose up -d` контейнер `backend` определяет внешний IPv4 и создаёт или обновляет A-запись для `PROXY_PUBLIC_HOST` / `MTPROTO_PUBLIC_HOST` / `WEB_PROXY_PUBLIC_HOST`. Список имён можно задать явно: `CLOUDFLARE_DNS_RECORDS=proxy.example.com`. `CLOUDFLARE_ZONE_ID` необязателен — зона ищется по имени хоста.
+
 ## Обновление с GitHub
 
 Повторный запуск `sudo bash deploy/install.sh` обновляет репозиторий (в т.ч. shallow clone), записывает в `.env` тег образа `PANEL_IMAGE_TAG` по текущему коммиту и поднимает стек с `--build`, чтобы Docker не оставался на старом слое.
@@ -137,12 +143,12 @@ export PANEL_GIT_REVISION="$(git rev-parse HEAD)"
 docker compose --env-file .env up -d --build
 ```
 
-Проверка, что поднялась нужная ревизия: `curl -sS http://127.0.0.1:8003/health` — в JSON будет поле `revision` (полный SHA коммита, зашитый при сборке образа).
+Проверка, что поднялась нужная ревизия: `curl -sS http://127.0.0.1:8000/health` — в JSON будет поле `revision` (полный SHA коммита, зашитый при сборке образа).
 
 ## Проверка здоровья
 
 ```bash
-curl -fsS http://localhost:8003/health
+curl -fsS http://localhost:8000/health
 ```
 
 ## Очистка БД от мусора
@@ -180,8 +186,8 @@ python3 app/cleanup_db.py --events-retention-days 30
 Добавлен скрипт `deploy/telegram_backup.sh`:
 
 - сначала запускает очистку БД от мусора (`backend/app/cleanup_db.py`);
-- создаёт консистентный SQLite backup (`panel.db`);
-- сжимает backup в `.gz` и отправляет файл в Telegram через бота;
+- создаёт ZIP-бэкап (`panel.db` + `.env`);
+- отправляет архив в Telegram через бота;
 - хранит локально только последние `8` файлов (старые удаляет).
 
 1) Добавьте в `.env`:
@@ -226,7 +232,7 @@ bash deploy/telegram_backup.sh --install-cron --cron-schedule "0 2 * * *"
 - `POST /api/users` - создать пользователя
 - `PUT /api/users/{id}` - обновить пользователя
 - `DELETE /api/users/{id}` - удалить пользователя
-- `POST /api/backup` - выгрузить снимок SQLite (`.db`)
+- `POST /api/backup` - выгрузить ZIP (`panel.db` + `.env`)
 - `POST /api/restore` - восстановить из `.db` или legacy JSON
 
 ## Примечание по безопасности

@@ -51,7 +51,6 @@ services:
       WEB_PROXY_PUBLIC_HOST: ${WEB_PROXY_PUBLIC_HOST:-${MTPROTO_PUBLIC_HOST:-}}
       WEB_PROXY_PUBLIC_IP: ${WEB_PROXY_PUBLIC_IP:-}
       WEB_PROXY_INTERNAL_PORT: ${WEB_PROXY_INTERNAL_PORT:-18080}
-      WEB_PROXY_BASE_PATH: ${WEB_PROXY_BASE_PATH:-telegram/web}
       WEB_PROXY_TRUSTED_CIDR: 10.210.99.20/32
       WEB_PROXY_CARRIER: ${WEB_PROXY_CARRIER:-https}
       # Low-load mode: less frequent log polling, sampling, and DB writes.
@@ -80,12 +79,18 @@ services:
       VLESS_CHAIN_PROBE_TIMEOUT: ${VLESS_CHAIN_PROBE_TIMEOUT:-4}
       VLESS_CHAIN_PROBE_HOST: ${VLESS_CHAIN_PROBE_HOST:-1.1.1.1}
       VLESS_CHAIN_PROBE_PORT: ${VLESS_CHAIN_PROBE_PORT:-443}
-      TGWS_ENABLED: ${TGWS_ENABLED:-true}
-      TGWS_SOCKS_HOST: ${TGWS_SOCKS_HOST:-10.210.99.1}
-      TGWS_SOCKS_PORT: ${TGWS_SOCKS_PORT:-11080}
+      # Если задан токен, при старте backend обновляет A-записи Cloudflare на текущий IP.
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      CLOUDFLARE_ZONE_ID: ${CLOUDFLARE_ZONE_ID:-}
+      CLOUDFLARE_DNS_RECORDS: ${CLOUDFLARE_DNS_RECORDS:-}
+      CLOUDFLARE_DNS_TTL: ${CLOUDFLARE_DNS_TTL:-60}
+      CLOUDFLARE_DNS_PROXIED: ${CLOUDFLARE_DNS_PROXIED:-false}
+      PANEL_ENV_PATH: /host/panel.env
+      PANEL_PROJECT_DIR: ${PANEL_PROJECT_DIR:-/opt/proxy-admin-panel}
     volumes:
       - ${PANEL_DATA_HOST_PATH:-./data}:/data
       - /var/run/docker.sock:/var/run/docker.sock
+      - ./.env:/host/panel.env
       - ${PANEL_DATA_HOST_PATH:-./data}/runtime/proxy-conf:/opt/proxy/conf
       - ${PANEL_DATA_HOST_PATH:-./data}/runtime/proxy-logs:/opt/proxy/logs
       - ${PANEL_DATA_HOST_PATH:-./data}/runtime/mtproto:/opt/mtproto
@@ -132,28 +137,6 @@ services:
         aliases:
           - sing-box
           - proxy_sing_box
-
-  # SOCKS5 → wss://*.web.telegram.org/apiws. Host-сеть: иначе Docker DNAT :443
-  # заворачивает исходящие к DC на наш Caddy. MTProto ходит сюда через gateway бриджа.
-  tgws:
-    build:
-      context: ./tgws
-    image: proxy-admin-panel-tgws:${PANEL_IMAGE_TAG:-local}
-    container_name: proxy_tgws
-    restart: unless-stopped
-    network_mode: host
-    environment:
-      TGWS_LISTEN: ${TGWS_LISTEN:-0.0.0.0:11080}
-      TGWS_MAX_CONNS: ${TGWS_MAX_CONNS:-4096}
-    healthcheck:
-      test: ["CMD", "kill", "-0", "1"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-    mem_limit: 192m
-    cpus: "1.0"
-
   proxy:
     image: 3proxy/3proxy:latest
     container_name: proxy_server
@@ -176,8 +159,6 @@ services:
     depends_on:
       backend:
         condition: service_started
-      tgws:
-        condition: service_healthy
       sing-box:
         condition: service_healthy
     volumes:
@@ -191,18 +172,16 @@ services:
     networks:
       - proxy_internal
 
-  # TLS: панель на https://HOST/, Telegram WEB-прокси на https://HOST/telegram/web.
+  # TLS-терминатор для Telegram WEB-прокси: https://WEB_PROXY_PUBLIC_HOST:443 -> mtproto:18080.
   caddy:
     image: caddy:2
     container_name: proxy_web_caddy
     restart: unless-stopped
     depends_on:
       - mtproto
-      - backend
     environment:
       WEB_PROXY_PUBLIC_HOST: ${WEB_PROXY_PUBLIC_HOST:-${MTPROTO_PUBLIC_HOST:-}}
       WEB_PROXY_INTERNAL_PORT: ${WEB_PROXY_INTERNAL_PORT:-18080}
-      CADDY_EMAIL: ${CADDY_EMAIL:-admin@localhost}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ${PANEL_DATA_HOST_PATH:-./data}/runtime/caddy:/data

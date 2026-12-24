@@ -398,23 +398,7 @@ function userRowActionsMenuHtml(user) {
 function webProxyLink(user) {
   const raw = String(user.mtproto_secret || "").toLowerCase();
   const core = /^(ee|dd)/.test(raw) && raw.length >= 34 ? raw.slice(2, 34) : raw.slice(0, 32);
-  const host = panelMeta.web_proxy_host || "";
-  const basePath = String(panelMeta.web_proxy_base_path || "").replace(/^\/+|\/+$/g, "");
-  if (!basePath) {
-    return `tg://webproxy?server=${encodeURIComponent(host)}&secret=dd${core}`;
-  }
-  const bytes = new Uint8Array(2 + core.length / 2);
-  bytes[0] = 0x70;
-  bytes[1] = 0xdd;
-  for (let i = 0; i < core.length; i += 2) {
-    bytes[2 + i / 2] = parseInt(core.slice(i, i + 2), 16);
-  }
-  let bin = "";
-  bytes.forEach((b) => {
-    bin += String.fromCharCode(b);
-  });
-  const secretB64 = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-  return `tg://webproxy?server=${encodeURIComponent(`${host}/${basePath}`)}&secret=${secretB64}`;
+  return `tg://webproxy?server=${encodeURIComponent(panelMeta.web_proxy_host || "")}&secret=dd${core}`;
 }
 
 function bindUserRowActions(tr, user) {
@@ -1997,7 +1981,7 @@ backupBtn.addEventListener("click", async () => {
     const blob = await response.blob();
     const cd = response.headers.get("content-disposition") || "";
     const nameMatch = /filename="?([^"]+)"?/.exec(cd);
-    const filename = nameMatch ? nameMatch[1] : "panel-backup.db";
+    const filename = nameMatch ? nameMatch[1] : "panel-backup.zip";
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -2019,7 +2003,8 @@ restoreInput.addEventListener("change", async () => {
   try {
     const restored = await api("/api/restore", { method: "POST", body: fd });
     const fmt = restored.format ? String(restored.format) : "";
-    setStatus(fmt ? `Восстановление выполнено (${fmt})` : "Восстановление выполнено");
+    const envNote = restored.env_restored ? ", .env восстановлен" : "";
+    setStatus(fmt ? `Восстановление выполнено (${fmt}${envNote})` : "Восстановление выполнено");
     await loadUsers({ forceFullRender: true });
     closeArchiveMenu();
   } catch (err) {

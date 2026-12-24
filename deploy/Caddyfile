@@ -1,25 +1,8 @@
-{
-	email {$CADDY_EMAIL:admin@localhost}
-	servers {
-		protocols h1 h2
-	}
-}
-
-# HTTPS on the panel domain:
-# - admin UI on /
-# - Telegram WEB-прокси на /telegram/web (telemt base_path), чтобы не занимать весь vhost.
+# Telegram WEB-прокси: Caddy держит сертификат и отдаёт весь vhost в telemt (transport = "web").
+# Caddy сам ставит X-Forwarded-For = адрес клиента, логи запросов по умолчанию выключены
+# (в query и заголовках ходят ключи моста — их нельзя писать в логи).
 {$WEB_PROXY_PUBLIC_HOST:localhost} {
-	handle /telegram/web* {
-		reverse_proxy mtproto:{$WEB_PROXY_INTERNAL_PORT:18080} {
-			flush_interval -1
-			transport http {
-				read_timeout 0
-				write_timeout 0
-			}
-		}
-	}
-
-	handle {
-		reverse_proxy backend:8003
+	reverse_proxy mtproto:{$WEB_PROXY_INTERNAL_PORT:18080} {
+		flush_interval -1
 	}
 }

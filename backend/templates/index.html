@@ -239,16 +239,14 @@
       <section class="card card-vless hidden" id="vlessSection">
         <div class="card-head">
           <h2 class="card-title">VLESS</h2>
-          <p class="card-desc">Опциональная цепочка для HTTP через sing-box. MTProto ходит в Telegram сам, через WebSocket.</p>
+          <p class="card-desc">Цепочка для HTTP и MTProto через sing-box</p>
         </div>
         <div class="card-body">
         <details class="help-details">
           <summary>Справка и диагностика</summary>
           <div class="help-details-body">
             <p>
-              MTProto больше не требует внешний VLESS: telemt выходит на DC Telegram через встроенный шлюз
-              <code>tgws</code> (SOCKS5 → <code>wss://*.web.telegram.org/apiws</code>).
-              VLESS остаётся только для HTTP-прокси, если обычный интернет с сервера недоступен.
+              Если узел VLESS отвечает, трафик 3proxy (HTTP) и MTProto (mtg) идёт через sing-box, затем в VLESS; если нет — цепочка не включается и клиенты выходят в интернет напрямую.
             </p>
             <p>После сохранения панель валидирует конфиг sing-box и автоматически перезапускает нужные сервисы цепочки.</p>
             <p>
@@ -427,11 +425,11 @@
                 <button id="reportLinksBtn" class="menu-item-btn">Отчёт CSV со ссылками (HTTP, Telegram)</button>
                 <button id="backupBtn" class="menu-item-btn admin-only">Скачать backup</button>
                 <label class="menu-item-label admin-only">
-                  Восстановить из файла (SQLite .db или legacy JSON)
+                  Восстановить из файла (ZIP с БД и .env, SQLite .db или legacy JSON)
                   <input
                     id="restoreInput"
                     type="file"
-                    accept=".db,.sqlite,application/x-sqlite3,.json,application/json"
+                    accept=".zip,application/zip,.db,.sqlite,application/x-sqlite3,.gz,.json,application/json"
                   />
                 </label>
               </div>

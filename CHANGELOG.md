@@ -1,18 +1,11 @@
 # Changelog
 
-## 1.1.3 - 2026-12-13
+## 3.0 - 2026-12-24
 
-- Built-in `tgws` SOCKS5→WebSocket egress for MTProto (Telegram Web `/apiws`), so DC `:443` blocks do not require an external VLESS.
-- Own small Go process (stdlib only), capped at ~4k connections / 192MB — not Flowseal/tg-ws-proxy.
-
-## 1.1.2 - 2026-12-13
-
-- Installer works unattended over SSH (`NONINTERACTIVE=1` / no TTY): `read` no longer aborts `set -e`.
-- Re-install preserves `.env` secrets and extra keys; does not fail because Docker already owns ports.
-- Caddy serves the admin panel on `https://DOMAIN/` and Telegram WEB proxy on `/telegram/web`.
-- Opens and checks host ports 80/443; writes `WEB_PROXY_PUBLIC_HOST` into `.env`.
-- apt: if `security.debian.org` 404s, install git/curl from the distro suite instead of aborting.
-- Force LF line endings (`.gitattributes`) so `install.sh` / `entrypoint.sh` do not fail with `set: pipefail: invalid option name` after a Windows checkout.
+- Рабочая версия панели с сервера: HTTP, MTProto, Telegram WEB и цепочка VLESS через sing-box.
+- VLESS: режим подписки по URL (base64 `vless://` или JSON Xray-конфигов по узлам).
+- Если задан `CLOUDFLARE_API_TOKEN`, при старте контейнера backend A-запись домена обновляется на текущий публичный IP с TTL 60 секунд (DNS only).
+- Backup панели — ZIP с `panel.db` и `.env`; restore из такого архива возвращает и базу, и окружение.
 
 ## 1.1.1 - 2026-12-08
 
